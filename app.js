@@ -54,7 +54,7 @@ const ll = p => L.latLng(p[0],p[1]);
 const len = pts => { let L2=0; for(let i=1;i<pts.length;i++) L2 += map.distance(ll(pts[i-1]),ll(pts[i])); return L2; };
 function midLL(pts){ const half=len(pts)/2; let a=0; for(let i=1;i<pts.length;i++){ const d=map.distance(ll(pts[i-1]),ll(pts[i])); if(a+d>=half){ const t=d?(half-a)/d:0; return [pts[i-1][0]+(pts[i][0]-pts[i-1][0])*t, pts[i-1][1]+(pts[i][1]-pts[i-1][1])*t]; } a+=d; } return pts[0]; }
 function snapHit(latlng,net){ const p=map.latLngToContainerPoint(latlng); let best=null, bd=18;
-  for(const it of items.values()) if(!net||it.net===net) for(const q of it.pts){ const d=p.distanceTo(map.latLngToContainerPoint(ll(q))); if(d<bd){ bd=d; best=q; } }
+  for(const it of items.values()) for(const q of it.pts){ const d=p.distanceTo(map.latLngToContainerPoint(ll(q))); if(d<bd){ bd=d; best=q; } }
   return best ? [best[0],best[1]] : null; }
 
 /* ---------- seguir a rua (OSRM / OpenStreetMap) ---------- */
@@ -94,7 +94,7 @@ function render(){
   gNet.clearLayers(); gEdit.clearLayers(); curPolys=[];
   const z=map.getZoom(), order={desativada:0,existente:1,projetada:2,executada:3};
   const list=[...items.values()].filter(i=>!(cur&&cur.id===i.id)); if(cur) list.push(cur);
-  list.filter(i=>i.kind==='line'&&show[i.net]).sort((a,b)=>order[a.st]-order[b.st]).forEach(it=>drawLine(it,z));
+  list.filter(i=>i.kind==='line'&&show[i.net]).sort((a,b)=>(a.net===b.net?0:a.net==='esgoto'?-1:1)||order[a.st]-order[b.st]).forEach(it=>drawLine(it,z));
   list.filter(i=>i.kind==='point'&&show[i.net]).forEach(drawPoint);
   if(cur && mode==='sel' && cur.kind==='line') drawHandles();
 }
@@ -119,8 +119,8 @@ function dispLL(pts,net,d){
   return {ll:r.pts.map(p=>map.layerPointToLatLng(L.point(p[0],p[1]))), px:r.pts, s:r.s};
 }
 function drawLine(it,z){
-  const sel=cur&&cur.id===it.id, w=it.st==='executada'?7:5;
-  const c=it.st==='desativada'?'#8a9299':COL[it.net], op=it.st==='projetada'?.5:.95, disp=dispLL(it.pts,it.net,2.5);
+  const sel=cur&&cur.id===it.id, w=it.net==='esgoto'?(it.st==='executada'?8:6):(it.st==='executada'?6:4);
+  const c=it.st==='desativada'?'#8a9299':COL[it.net], op=it.st==='projetada'?.5:.95, disp=dispLL(it.pts,it.net,3);
   if(sel) curPolys.push(L.polyline(disp.ll,{renderer:canvas,color:'#d81b60',opacity:.3,weight:w+12,interactive:false}).addTo(gNet));
   const pl=L.polyline(disp.ll,{renderer:canvas,color:c,weight:w,opacity:op,lineCap:'round',lineJoin:'round',bubblingMouseEvents:false}).addTo(gNet);
   if(sel) curPolys.push(pl);
@@ -158,7 +158,7 @@ function drawDraft(){
   gDraft.clearLayers(); if(!draft) return;
   const c=COL[draft.net];
   if(draft.pts.length===1) L.circleMarker(ll(draft.pts[0]),{renderer:canvas,radius:4,stroke:false,fillColor:c,fillOpacity:1,interactive:false}).addTo(gDraft);
-  else L.polyline(dispLL(draft.pts,draft.net,2.5).ll,{renderer:canvas,color:c,weight:5,opacity:.95,lineCap:'round',lineJoin:'round',interactive:false}).addTo(gDraft);
+  else L.polyline(dispLL(draft.pts,draft.net,3).ll,{renderer:canvas,color:c,weight:draft.net==='esgoto'?6:4,opacity:.95,lineCap:'round',lineJoin:'round',interactive:false}).addTo(gDraft);
 }
 
 /* ---------- toques ---------- */
@@ -454,12 +454,13 @@ async function printArea(share){
     const P=q=>{ const pt=map.project(ll(q),z); return [pt.x-x0, pt.y-y0+HEAD]; };
     g.lineCap='round'; g.lineJoin='round';
     const order={desativada:0,existente:1,projetada:2,executada:3};
-    const lines=its.filter(i=>i.kind==='line').sort((a,c)=>order[a.st]-order[c.st]);
-    const off=new Map(lines.map(it=>[it.id,sideOffset(it.pts.map(P),it.net,3.5)]));
+    const lines=its.filter(i=>i.kind==='line').sort((a,c)=>(a.net===c.net?0:a.net==='esgoto'?-1:1)||order[a.st]-order[c.st]);
+    const LW=it=>it.net==='esgoto'?(it.st==='executada'?11:8):(it.st==='executada'?7:5);
+    const off=new Map(lines.map(it=>[it.id,sideOffset(it.pts.map(P),it.net,6)]));
     for(const it of lines){ const pts=off.get(it.id).pts;
       g.beginPath(); pts.forEach((q,i)=>i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]));
-      g.strokeStyle='#fff'; g.globalAlpha=.85; g.lineWidth=(it.st==='executada'?10:7)+1; g.stroke();
-      g.strokeStyle=it.st==='desativada'?'#8a9299':COL[it.net]; g.globalAlpha=it.st==='projetada'?.55:1; g.lineWidth=it.st==='executada'?10:7; g.stroke(); g.globalAlpha=1; }
+      g.strokeStyle='#fff'; g.globalAlpha=.85; g.lineWidth=LW(it)+1; g.stroke();
+      g.strokeStyle=it.st==='desativada'?'#8a9299':COL[it.net]; g.globalAlpha=it.st==='projetada'?.55:1; g.lineWidth=LW(it); g.stroke(); g.globalAlpha=1; }
     g.font='700 17px Barlow, sans-serif'; g.textAlign='center'; g.textBaseline='middle';
     for(const it of lines) if(it.dn){ const o=off.get(it.id); if(o.pts.length<2) continue; const m=midNorm(o.pts), k=o.s*18, t='DN '+it.dn, X=m[0]+m[2]*k, Y=m[1]+m[3]*k;
       g.lineWidth=5; g.strokeStyle='#fff'; g.strokeText(t,X,Y); g.fillStyle=it.st==='desativada'?'#5b6570':COL[it.net]; g.fillText(t,X,Y); }
@@ -479,7 +480,7 @@ async function printArea(share){
       const t=`${NET[n]}: ${ls.length} trecho${ls.length===1?'':'s'} · ${fmM(m)}${np?` · ${np} ponto${np===1?'':'s'}`:''}`;
       g.fillStyle=COL[n]; g.fillRect(lx,ly-9,36,8); g.fillStyle='#15191d'; g.font='600 20px Barlow, sans-serif'; g.fillText(t,lx+46,ly); lx+=g.measureText(t).width+90; }
     g.font='500 16px Barlow, sans-serif'; g.fillStyle='#5b6570';
-    g.fillText('Linha normal: existente · mais grossa: executada · clara: projetada · cinza: desativada',28,158);
+    g.fillText('Situação: mais grossa = executada · mais clara = projetada · cinza = desativada',28,158);
     // rodapé: escala, norte e créditos
     const mpp=40075016.686*Math.cos(b.getCenter().lat*Math.PI/180)/Math.pow(2,z+8);
     const nice=[5,10,20,25,50,100,200,250,500,1000,2000].find(v=>v/mpp>=120)||2000, bw=nice/mpp, fy=HEAD+h+42;
