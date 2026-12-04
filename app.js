@@ -98,14 +98,35 @@ function render(){
   list.filter(i=>i.kind==='point'&&show[i.net]).forEach(drawPoint);
   if(cur && mode==='sel' && cur.kind==='line') drawHandles();
 }
+/* redes lado a lado: água de um lado do eixo, esgoto do outro (deslocamento só no desenho) */
+const SIDE={agua:1,esgoto:-1};
+function sideOffset(px,net,d){
+  const q=[]; for(const p of px){ const l=q[q.length-1]; if(!l||Math.hypot(p[0]-l[0],p[1]-l[1])>.5) q.push(p); }
+  if(q.length<2) return {pts:q.length?q:px,s:SIDE[net]};
+  const cx=q[q.length-1][0]-q[0][0], cy=q[q.length-1][1]-q[0][1];
+  const s=SIDE[net]*((cx<-1e-6||(Math.abs(cx)<=1e-6&&cy<0))?-1:1), off=d*s;
+  const seg=[]; for(let i=0;i<q.length-1;i++){ const dx=q[i+1][0]-q[i][0], dy=q[i+1][1]-q[i][1], L1=Math.hypot(dx,dy); seg.push([-dy/L1,dx/L1]); }
+  const pts=q.map((p,i)=>{ const a=seg[Math.max(0,i-1)], b=seg[Math.min(seg.length-1,i)]; let mx=a[0]+b[0], my=a[1]+b[1]; const ml=Math.hypot(mx,my);
+    if(ml<1e-6){ mx=b[0]; my=b[1]; } else { mx/=ml; my/=ml; } const k=off/Math.max(mx*b[0]+my*b[1],.5); return [p[0]+mx*k,p[1]+my*k]; });
+  return {pts,s};
+}
+function midNorm(px){ let T=0; for(let i=1;i<px.length;i++) T+=Math.hypot(px[i][0]-px[i-1][0],px[i][1]-px[i-1][1]);
+  let a=0; for(let i=1;i<px.length;i++){ const dx=px[i][0]-px[i-1][0], dy=px[i][1]-px[i-1][1], d=Math.hypot(dx,dy);
+    if(d>0 && a+d>=T/2){ const t=(T/2-a)/d; return [px[i-1][0]+dx*t, px[i-1][1]+dy*t, -dy/d, dx/d]; } a+=d; }
+  return [px[0][0],px[0][1],0,-1]; }
+function dispLL(pts,net,d){
+  const r=sideOffset(pts.map(p=>{ const q=map.latLngToLayerPoint(ll(p)); return [q.x,q.y]; }),net,d);
+  return {ll:r.pts.map(p=>map.layerPointToLatLng(L.point(p[0],p[1]))), px:r.pts, s:r.s};
+}
 function drawLine(it,z){
   const sel=cur&&cur.id===it.id, w=it.st==='executada'?7:5;
-  const c=it.st==='desativada'?'#8a9299':COL[it.net], op=it.st==='projetada'?.5:.95;
-  if(sel) curPolys.push(L.polyline(it.pts,{renderer:canvas,color:'#d81b60',opacity:.3,weight:w+12,interactive:false}).addTo(gNet));
-  const pl=L.polyline(it.pts,{renderer:canvas,color:c,weight:w,opacity:op,lineCap:'round',lineJoin:'round',bubblingMouseEvents:false}).addTo(gNet);
+  const c=it.st==='desativada'?'#8a9299':COL[it.net], op=it.st==='projetada'?.5:.95, disp=dispLL(it.pts,it.net,5);
+  if(sel) curPolys.push(L.polyline(disp.ll,{renderer:canvas,color:'#d81b60',opacity:.3,weight:w+12,interactive:false}).addTo(gNet));
+  const pl=L.polyline(disp.ll,{renderer:canvas,color:c,weight:w,opacity:op,lineCap:'round',lineJoin:'round',bubblingMouseEvents:false}).addTo(gNet);
   if(sel) curPolys.push(pl);
   pl.on('click',e=>itemClick(it.id,e.latlng));
-  if(it.dn && z>=17) L.marker(midLL(it.pts),{interactive:false,keyboard:false,icon:L.divIcon({className:'dn',iconSize:[0,0],html:`<span style="color:${c}">DN ${esc(it.dn)}</span>`})}).addTo(gNet);
+  if(it.dn && z>=17 && disp.px.length>1){ const m=midNorm(disp.px), k=disp.s*17;
+    L.marker(map.layerPointToLatLng(L.point(m[0]+m[2]*k,m[1]+m[3]*k)),{interactive:false,keyboard:false,icon:L.divIcon({className:'dn',iconSize:[0,0],html:`<span style="color:${c}">DN ${esc(it.dn)}</span>`})}).addTo(gNet); }
 }
 function drawPoint(it){
   const sel=cur&&cur.id===it.id;
@@ -137,7 +158,7 @@ function drawDraft(){
   gDraft.clearLayers(); if(!draft) return;
   const c=COL[draft.net];
   if(draft.pts.length===1) L.circleMarker(ll(draft.pts[0]),{renderer:canvas,radius:4,stroke:false,fillColor:c,fillOpacity:1,interactive:false}).addTo(gDraft);
-  else L.polyline(draft.pts,{renderer:canvas,color:c,weight:5,opacity:.95,lineCap:'round',lineJoin:'round',interactive:false}).addTo(gDraft);
+  else L.polyline(dispLL(draft.pts,draft.net,5).ll,{renderer:canvas,color:c,weight:5,opacity:.95,lineCap:'round',lineJoin:'round',interactive:false}).addTo(gDraft);
 }
 
 /* ---------- toques ---------- */
@@ -425,21 +446,23 @@ async function printArea(share){
     if(w<1100){ x0-=Math.round((1100-w)/2); w=1100; } if(h<800){ y0-=Math.round((800-h)/2); h=800; }
     const HEAD=170, FOOT=70, cv=document.createElement('canvas'); cv.width=w; cv.height=h+HEAD+FOOT;
     const g=cv.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,cv.width,cv.height); g.fillStyle='#e9edf0'; g.fillRect(0,HEAD,w,h);
+    g.save(); g.beginPath(); g.rect(0,HEAD,w,h); g.clip();
     const jobs=[], tx1=Math.floor((x0+w)/256), ty1=Math.floor((y0+h)/256);
     for(let tx=Math.floor(x0/256); tx<=tx1; tx++) for(let ty=Math.floor(y0/256); ty<=ty1; ty++)
       jobs.push(loadImg(TILE[baseName].replace('{z}',z).replace('{x}',tx).replace('{y}',ty)+'?print=1').then(im=>{ if(im) g.drawImage(im,tx*256-x0,HEAD+ty*256-y0); }));
     await Promise.all(jobs);
     const P=q=>{ const pt=map.project(ll(q),z); return [pt.x-x0, pt.y-y0+HEAD]; };
-    g.save(); g.beginPath(); g.rect(0,HEAD,w,h); g.clip(); g.lineCap='round'; g.lineJoin='round';
+    g.lineCap='round'; g.lineJoin='round';
     const order={desativada:0,existente:1,projetada:2,executada:3};
     const lines=its.filter(i=>i.kind==='line').sort((a,c)=>order[a.st]-order[c.st]);
-    for(const it of lines){ const pts=it.pts.map(P);
+    const off=new Map(lines.map(it=>[it.id,sideOffset(it.pts.map(P),it.net,6.5)]));
+    for(const it of lines){ const pts=off.get(it.id).pts;
       g.beginPath(); pts.forEach((q,i)=>i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]));
       g.strokeStyle='#fff'; g.globalAlpha=.85; g.lineWidth=(it.st==='executada'?10:7)+4; g.stroke();
       g.strokeStyle=it.st==='desativada'?'#8a9299':COL[it.net]; g.globalAlpha=it.st==='projetada'?.55:1; g.lineWidth=it.st==='executada'?10:7; g.stroke(); g.globalAlpha=1; }
     g.font='700 17px Barlow, sans-serif'; g.textAlign='center'; g.textBaseline='middle';
-    for(const it of lines) if(it.dn){ const m=P(midLL(it.pts)), t='DN '+it.dn;
-      g.lineWidth=5; g.strokeStyle='#fff'; g.strokeText(t,m[0],m[1]-24); g.fillStyle=it.st==='desativada'?'#5b6570':COL[it.net]; g.fillText(t,m[0],m[1]-24); }
+    for(const it of lines) if(it.dn){ const o=off.get(it.id); if(o.pts.length<2) continue; const m=midNorm(o.pts), k=o.s*22, t='DN '+it.dn, X=m[0]+m[2]*k, Y=m[1]+m[3]*k;
+      g.lineWidth=5; g.strokeStyle='#fff'; g.strokeText(t,X,Y); g.fillStyle=it.st==='desativada'?'#5b6570':COL[it.net]; g.fillText(t,X,Y); }
     g.font='700 13px Barlow, sans-serif';
     for(const it of its.filter(i=>i.kind==='point')){ const [x,y]=P(it.pts[0]), r=15;
       g.fillStyle=it.st==='desativada'?'#8a9299':COL[it.net]; g.strokeStyle='#fff'; g.lineWidth=3; g.globalAlpha=it.st==='projetada'?.6:1;
