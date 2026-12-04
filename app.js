@@ -120,12 +120,12 @@ function dispLL(pts,net,d){
 }
 function drawLine(it,z){
   const sel=cur&&cur.id===it.id, w=it.st==='executada'?7:5;
-  const c=it.st==='desativada'?'#8a9299':COL[it.net], op=it.st==='projetada'?.5:.95, disp=dispLL(it.pts,it.net,5);
+  const c=it.st==='desativada'?'#8a9299':COL[it.net], op=it.st==='projetada'?.5:.95, disp=dispLL(it.pts,it.net,3);
   if(sel) curPolys.push(L.polyline(disp.ll,{renderer:canvas,color:'#d81b60',opacity:.3,weight:w+12,interactive:false}).addTo(gNet));
   const pl=L.polyline(disp.ll,{renderer:canvas,color:c,weight:w,opacity:op,lineCap:'round',lineJoin:'round',bubblingMouseEvents:false}).addTo(gNet);
   if(sel) curPolys.push(pl);
   pl.on('click',e=>itemClick(it.id,e.latlng));
-  if(it.dn && z>=17 && disp.px.length>1){ const m=midNorm(disp.px), k=disp.s*17;
+  if(it.dn && z>=17 && disp.px.length>1){ const m=midNorm(disp.px), k=disp.s*14;
     L.marker(map.layerPointToLatLng(L.point(m[0]+m[2]*k,m[1]+m[3]*k)),{interactive:false,keyboard:false,icon:L.divIcon({className:'dn',iconSize:[0,0],html:`<span style="color:${c}">DN ${esc(it.dn)}</span>`})}).addTo(gNet); }
 }
 function drawPoint(it){
@@ -158,7 +158,7 @@ function drawDraft(){
   gDraft.clearLayers(); if(!draft) return;
   const c=COL[draft.net];
   if(draft.pts.length===1) L.circleMarker(ll(draft.pts[0]),{renderer:canvas,radius:4,stroke:false,fillColor:c,fillOpacity:1,interactive:false}).addTo(gDraft);
-  else L.polyline(dispLL(draft.pts,draft.net,5).ll,{renderer:canvas,color:c,weight:5,opacity:.95,lineCap:'round',lineJoin:'round',interactive:false}).addTo(gDraft);
+  else L.polyline(dispLL(draft.pts,draft.net,3).ll,{renderer:canvas,color:c,weight:5,opacity:.95,lineCap:'round',lineJoin:'round',interactive:false}).addTo(gDraft);
 }
 
 /* ---------- toques ---------- */
@@ -455,13 +455,13 @@ async function printArea(share){
     g.lineCap='round'; g.lineJoin='round';
     const order={desativada:0,existente:1,projetada:2,executada:3};
     const lines=its.filter(i=>i.kind==='line').sort((a,c)=>order[a.st]-order[c.st]);
-    const off=new Map(lines.map(it=>[it.id,sideOffset(it.pts.map(P),it.net,6.5)]));
+    const off=new Map(lines.map(it=>[it.id,sideOffset(it.pts.map(P),it.net,4)]));
     for(const it of lines){ const pts=off.get(it.id).pts;
       g.beginPath(); pts.forEach((q,i)=>i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]));
-      g.strokeStyle='#fff'; g.globalAlpha=.85; g.lineWidth=(it.st==='executada'?10:7)+4; g.stroke();
+      g.strokeStyle='#fff'; g.globalAlpha=.85; g.lineWidth=(it.st==='executada'?10:7)+2; g.stroke();
       g.strokeStyle=it.st==='desativada'?'#8a9299':COL[it.net]; g.globalAlpha=it.st==='projetada'?.55:1; g.lineWidth=it.st==='executada'?10:7; g.stroke(); g.globalAlpha=1; }
     g.font='700 17px Barlow, sans-serif'; g.textAlign='center'; g.textBaseline='middle';
-    for(const it of lines) if(it.dn){ const o=off.get(it.id); if(o.pts.length<2) continue; const m=midNorm(o.pts), k=o.s*22, t='DN '+it.dn, X=m[0]+m[2]*k, Y=m[1]+m[3]*k;
+    for(const it of lines) if(it.dn){ const o=off.get(it.id); if(o.pts.length<2) continue; const m=midNorm(o.pts), k=o.s*18, t='DN '+it.dn, X=m[0]+m[2]*k, Y=m[1]+m[3]*k;
       g.lineWidth=5; g.strokeStyle='#fff'; g.strokeText(t,X,Y); g.fillStyle=it.st==='desativada'?'#5b6570':COL[it.net]; g.fillText(t,X,Y); }
     g.font='700 13px Barlow, sans-serif';
     for(const it of its.filter(i=>i.kind==='point')){ const [x,y]=P(it.pts[0]), r=15;
