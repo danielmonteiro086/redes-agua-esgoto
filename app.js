@@ -28,7 +28,7 @@ let items = new Map();
 for (const v of lsGet('items',[])) if (valid(v) && v.id) items.set(v.id, clean(v, v.id));
 let last = lsGet('last',{agua:{st:'existente',dn:'',mat:'PVC',rua:''},esgoto:{st:'existente',dn:'',mat:'PVC ocre (esgoto)',rua:''}});
 let cur=null, curNew=false, mode='sel', ptype='PV', draft=null, armDel=false;
-let view=lsGet('view-redes','ambas'), show={agua:view!=='esgoto',esgoto:view!=='agua'}, me=null, follow=false, watchId=null, gotFix=false;
+let rot=Object.assign({dn:true,len:false,tot:true},lsGet('rotulos',{})), view=lsGet('view-redes','ambas'), show={agua:view!=='esgoto',esgoto:view!=='agua'}, me=null, follow=false, watchId=null, gotFix=false;
 function persist(){ if(!lsSet('items',[...items.values()])) toast('Memória do aparelho cheia — exporte um backup'); }
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch(e) {}
 
@@ -118,15 +118,18 @@ function dispLL(pts,net,d){
   const r=sideOffset(pts.map(p=>{ const q=map.latLngToLayerPoint(ll(p)); return [q.x,q.y]; }),net,d);
   return {ll:r.pts.map(p=>map.layerPointToLatLng(L.point(p[0],p[1]))), px:r.pts, s:r.s};
 }
+const fmL=m=>m.toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+' m';
+function labelOf(it){ const t=[]; if(rot.dn&&it.dn) t.push('DN '+it.dn); if(rot.len) t.push(fmL(len(it.pts))); return t.join(' · '); }
 function drawLine(it,z){
-  const sel=cur&&cur.id===it.id, w=it.net==='esgoto'?(it.st==='executada'?8:6):(it.st==='executada'?6:4);
-  const c=it.st==='desativada'?'#8a9299':COL[it.net], op=it.st==='projetada'?.5:.95, disp=dispLL(it.pts,it.net,3);
+  const sel=cur&&cur.id===it.id, w=it.net==='esgoto'?(it.st==='executada'?6:4):(it.st==='executada'?5:3);
+  const c=it.st==='desativada'?'#8a9299':COL[it.net], op=it.st==='projetada'?.5:.95, disp=dispLL(it.pts,it.net,2);
   if(sel) curPolys.push(L.polyline(disp.ll,{renderer:canvas,color:'#d81b60',opacity:.3,weight:w+12,interactive:false}).addTo(gNet));
   const pl=L.polyline(disp.ll,{renderer:canvas,color:c,weight:w,opacity:op,lineCap:'round',lineJoin:'round',bubblingMouseEvents:false}).addTo(gNet);
   if(sel) curPolys.push(pl);
   pl.on('click',e=>itemClick(it.id,e.latlng));
-  if(it.dn && z>=17 && disp.px.length>1){ const m=midNorm(disp.px), k=disp.s*13;
-    L.marker(map.layerPointToLatLng(L.point(m[0]+m[2]*k,m[1]+m[3]*k)),{interactive:false,keyboard:false,icon:L.divIcon({className:'dn',iconSize:[0,0],html:`<span style="color:${c}">DN ${esc(it.dn)}</span>`})}).addTo(gNet); }
+  const lab=labelOf(it);
+  if(lab && z>=17 && disp.px.length>1){ const m=midNorm(disp.px), k=disp.s*12;
+    L.marker(map.layerPointToLatLng(L.point(m[0]+m[2]*k,m[1]+m[3]*k)),{interactive:false,keyboard:false,icon:L.divIcon({className:'dn',iconSize:[0,0],html:`<span style="color:${c}">${esc(lab)}</span>`})}).addTo(gNet); }
 }
 function drawPoint(it){
   const sel=cur&&cur.id===it.id;
@@ -158,7 +161,7 @@ function drawDraft(){
   gDraft.clearLayers(); if(!draft) return;
   const c=COL[draft.net];
   if(draft.pts.length===1) L.circleMarker(ll(draft.pts[0]),{renderer:canvas,radius:4,stroke:false,fillColor:c,fillOpacity:1,interactive:false}).addTo(gDraft);
-  else L.polyline(dispLL(draft.pts,draft.net,3).ll,{renderer:canvas,color:c,weight:draft.net==='esgoto'?6:4,opacity:.95,lineCap:'round',lineJoin:'round',interactive:false}).addTo(gDraft);
+  else L.polyline(dispLL(draft.pts,draft.net,2).ll,{renderer:canvas,color:c,weight:draft.net==='esgoto'?4:3,opacity:.95,lineCap:'round',lineJoin:'round',interactive:false}).addTo(gDraft);
 }
 
 /* ---------- toques ---------- */
@@ -354,6 +357,9 @@ function renderPanel(){
   ${rows?`<table>${rows}</table>`:'<p class="note">Nada cadastrado ainda.</p>'}
   <div class="sec">Atualizações recentes</div>
   <div class="list">${recent.map(i=>`<button data-go="${esc(i.id)}"><span class="sw" style="--c:${COL[i.net]}"></span><span>${esc(i.kind==='line'?'Rede de '+NET[i.net].toLowerCase()+(i.dn?' DN '+i.dn:''):PT[i.pt].n)} · ${esc(ST[i.st])}<small>${esc(i.rua||'sem logradouro')}${i.kind==='line'?' · '+fmM(len(i.pts)):''}${i.upd?' · '+esc(fmDate(i.upd)):''}</small></span></button>`).join('')||'<p class="note">—</p>'}</div>
+  <div class="sec">Rótulos no mapa e na imagem</div>
+  <div class="wrap">${[['dn','DN'],['len','Metragem de cada trecho'],['tot','Totais no topo da imagem']].map(([k,t])=>`<button class="btn tgl" data-rot="${k}" aria-pressed="${!!rot[k]}">${rot[k]?'✓ ':''}${t}</button>`).join('')}</div>
+  <p class="note">Os rótulos dos trechos aparecem no mapa a partir de um zoom de quarteirão e sempre na imagem da área.</p>
   <div class="sec">Exportar e compartilhar</div>
   <div class="ex"><span><b>Imagem da área marcada</b><small>Mapa com todas as redes visíveis, legenda, escala e data — para imprimir ou mandar</small></span><button class="btn" data-x="png">Baixar</button><button class="btn" data-x="png" data-share="1">Enviar</button></div>
   <div class="ex"><span>Planilha (CSV)<small>Abre no Excel: extensões, DN, material, coordenadas</small></span><button class="btn" data-x="csv">Baixar</button><button class="btn" data-x="csv" data-share="1">Enviar</button></div>
@@ -372,6 +378,7 @@ panelEl.addEventListener('click',e=>{
       openItem(it.id); } return; }
   const b=e.target.closest('button'); if(!b) return;
   if(b.dataset.a==='closep'){ panelEl.hidden=true; return; }
+  if(b.dataset.rot){ const k=b.dataset.rot; rot[k]=!rot[k]; lsSet('rotulos',rot); render(); renderPanel(); return; }
   const x=b.dataset.x; if(!x) return;
   const share=!!b.dataset.share, base='redes-'+stamp();
   if(x==='png'){ printArea(share); return; }
@@ -455,14 +462,14 @@ async function printArea(share){
     g.lineCap='round'; g.lineJoin='round';
     const order={desativada:0,existente:1,projetada:2,executada:3};
     const lines=its.filter(i=>i.kind==='line').sort((a,c)=>(a.net===c.net?0:a.net==='esgoto'?-1:1)||order[a.st]-order[c.st]);
-    const LW=it=>it.net==='esgoto'?(it.st==='executada'?11:8):(it.st==='executada'?7:5);
-    const off=new Map(lines.map(it=>[it.id,sideOffset(it.pts.map(P),it.net,6)]));
+    const LW=it=>it.net==='esgoto'?(it.st==='executada'?7.5:5):(it.st==='executada'?6:4);
+    const off=new Map(lines.map(it=>[it.id,sideOffset(it.pts.map(P),it.net,4.5)]));
     for(const it of lines){ const pts=off.get(it.id).pts;
       g.beginPath(); pts.forEach((q,i)=>i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]));
       g.strokeStyle='#fff'; g.globalAlpha=.85; g.lineWidth=LW(it)+1; g.stroke();
       g.strokeStyle=it.st==='desativada'?'#8a9299':COL[it.net]; g.globalAlpha=it.st==='projetada'?.55:1; g.lineWidth=LW(it); g.stroke(); g.globalAlpha=1; }
     g.font='700 17px Barlow, sans-serif'; g.textAlign='center'; g.textBaseline='middle';
-    for(const it of lines) if(it.dn){ const o=off.get(it.id); if(o.pts.length<2) continue; const m=midNorm(o.pts), k=o.s*18, t='DN '+it.dn, X=m[0]+m[2]*k, Y=m[1]+m[3]*k;
+    for(const it of lines){ const t=labelOf(it); if(!t) continue; const o=off.get(it.id); if(o.pts.length<2) continue; const m=midNorm(o.pts), k=o.s*16, X=m[0]+m[2]*k, Y=m[1]+m[3]*k;
       g.lineWidth=5; g.strokeStyle='#fff'; g.strokeText(t,X,Y); g.fillStyle=it.st==='desativada'?'#5b6570':COL[it.net]; g.fillText(t,X,Y); }
     g.font='700 13px Barlow, sans-serif';
     for(const it of its.filter(i=>i.kind==='point')){ const [x,y]=P(it.pts[0]), r=15;
@@ -477,7 +484,7 @@ async function printArea(share){
     let lx=28; const ly=128;
     for(const n of ['agua','esgoto']){ if(!show[n]) continue;
       const ls=its.filter(i=>i.kind==='line'&&i.net===n), m=ls.reduce((a,i)=>a+len(i.pts),0), np=its.filter(i=>i.kind==='point'&&i.net===n).length;
-      const t=`${NET[n]}: ${ls.length} trecho${ls.length===1?'':'s'} · ${fmM(m)}${np?` · ${np} ponto${np===1?'':'s'}`:''}`;
+      const t=rot.tot?`${NET[n]}: ${ls.length} trecho${ls.length===1?'':'s'} · ${fmM(m)}${np?` · ${np} ponto${np===1?'':'s'}`:''}`:NET[n];
       g.fillStyle=COL[n]; g.fillRect(lx,ly-9,36,8); g.fillStyle='#15191d'; g.font='600 20px Barlow, sans-serif'; g.fillText(t,lx+46,ly); lx+=g.measureText(t).width+90; }
     g.font='500 16px Barlow, sans-serif'; g.fillStyle='#5b6570';
     g.fillText('Situação: mais grossa = executada · mais clara = projetada · cinza = desativada',28,158);
