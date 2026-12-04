@@ -33,10 +33,10 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .leaflet-container{font:inherit}
 .leaflet-control-attribution{font-size:11px}
 .fl{position:absolute;z-index:1000}
-.legend{left:10px;top:10px;display:flex;gap:8px;flex-wrap:wrap}
-.tg{height:40px;padding:0 14px;border-radius:20px;border:0;background:var(--card);box-shadow:0 1px 5px #0003;font-weight:600;display:flex;align-items:center;gap:8px}
-.tg::before{content:"";width:20px;height:5px;border-radius:3px;background:var(--c)}
-.tg[aria-pressed=false]{opacity:.55}.tg[aria-pressed=false]::before{background:var(--mut)}
+.legend{left:10px;top:10px;display:flex;background:var(--card);border-radius:22px;box-shadow:0 1px 6px #0003;padding:3px}
+.tg{height:40px;padding:0 13px;border-radius:19px;border:0;background:transparent;font-weight:600;display:flex;align-items:center;gap:5px;color:var(--mut)}
+.tg i{width:14px;height:5px;border-radius:3px;background:var(--c)}
+.tg[aria-pressed=true]{background:var(--ink);color:#fff}
 .rt{right:10px;top:10px;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
 .rb{right:10px;bottom:18px;display:flex;flex-direction:column;gap:10px;align-items:flex-end}
 .fab{width:52px;height:52px;border:0;border-radius:50%;background:var(--card);box-shadow:0 2px 8px #0004;display:grid;place-items:center}
@@ -110,6 +110,7 @@ tr.tot td{font-weight:700}
 .dn span{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;font:700 12.5px/1 Barlow,sans-serif;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff}
 .me div{width:20px;height:20px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 1px #0002,0 2px 6px #0005}
 @media(max-width:600px){.brand{display:none}}
+@media(max-width:520px){.rt{top:62px}.tg{padding:0 11px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -121,9 +122,10 @@ tr.tot td{font-weight:700}
 </header>
 <div class="wrapmap">
   <div id="map" aria-label="Mapa"></div>
-  <div class="fl legend">
-    <button class="tg" data-net="agua" style="--c:var(--agua)" aria-pressed="true">Água</button>
-    <button class="tg" data-net="esgoto" style="--c:var(--esg)" aria-pressed="true">Esgoto</button>
+  <div class="fl legend" role="group" aria-label="Redes visíveis">
+    <button class="tg" data-view="ambas" aria-pressed="true"><i style="--c:var(--agua)"></i><i style="--c:var(--esg)"></i>Ambas</button>
+    <button class="tg" data-view="agua" aria-pressed="false"><i style="--c:var(--agua)"></i>Água</button>
+    <button class="tg" data-view="esgoto" aria-pressed="false"><i style="--c:var(--esg)"></i>Esgoto</button>
   </div>
   <div class="fl rt">
     <button class="pill" id="btnBase">Satélite</button>

@@ -28,7 +28,7 @@ let items = new Map();
 for (const v of lsGet('items',[])) if (valid(v) && v.id) items.set(v.id, clean(v, v.id));
 let last = lsGet('last',{agua:{st:'existente',dn:'',mat:'PVC',rua:''},esgoto:{st:'existente',dn:'',mat:'PVC ocre (esgoto)',rua:''}});
 let cur=null, curNew=false, mode='sel', ptype='PV', draft=null, armDel=false;
-let show={agua:true,esgoto:true}, me=null, follow=false, watchId=null, gotFix=false;
+let view=lsGet('view-redes','ambas'), show={agua:view!=='esgoto',esgoto:view!=='agua'}, me=null, follow=false, watchId=null, gotFix=false;
 function persist(){ if(!lsSet('items',[...items.values()])) toast('Memória do aparelho cheia — exporte um backup'); }
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch(e) {}
 
@@ -338,7 +338,7 @@ $('#results').addEventListener('click',e=>{ const b=e.target.closest('button[dat
 /* ---------- resumo e exportação ---------- */
 $('#btnPanel').onclick=()=>{ if(!panelEl.hidden){ panelEl.hidden=true; return; } if(cur) closeSheet(true); renderPanel(); panelEl.hidden=false; };
 function renderPanel(){
-  const its=[...items.values()], bounds=map.getBounds();
+  const its=[...items.values()].filter(i=>show[i.net]), bounds=map.getBounds();
   let rows='';
   for(const n of ['agua','esgoto']){ let tot=0, tc=0;
     for(const st of Object.keys(ST)){ const ls=its.filter(i=>i.kind==='line'&&i.net===n&&i.st===st); if(!ls.length) continue;
@@ -349,7 +349,7 @@ function renderPanel(){
     .map(([k,c])=>`<tr><td><span class="sw" style="--c:${COL[PT[k].net]}"></span>${PT[k].n}</td><td class="n">${c} un.</td><td></td></tr>`).join('');
   const recent=its.slice().sort((a,b)=>(b.upd||0)-(a.upd||0)).slice(0,80);
   const onScreen=its.filter(i=>i.pts.some(p=>bounds.contains(ll(p)))).length;
-  panelEl.innerHTML=`<div class="grab"></div><h2>Resumo do cadastro</h2>
+  panelEl.innerHTML=`<div class="grab"></div><h2>Resumo ${view==='ambas'?'do cadastro':'— só '+NET[view].toLowerCase()}</h2>
   <p class="meta">${its.length} elementos cadastrados · ${onScreen} na área visível do mapa</p>
   ${rows?`<table>${rows}</table>`:'<p class="note">Nada cadastrado ainda.</p>'}
   <div class="sec">Atualizações recentes</div>
@@ -360,7 +360,7 @@ function renderPanel(){
   <div class="ex"><span>Google Earth / My Maps (KML)<small>Redes coloridas sobre o mapa do Google</small></span><button class="btn" data-x="kml">Baixar</button><button class="btn" data-x="kml" data-share="1">Enviar</button></div>
   <div class="ex"><span>GeoJSON (backup e SIG)<small>Também serve para passar o cadastro a outro celular</small></span><button class="btn" data-x="geojson">Baixar</button><button class="btn" data-x="geojson" data-share="1">Enviar</button></div>
   <div class="wrap"><span class="btn file">Importar GeoJSON<input type="file" accept=".geojson,.json,application/json,application/geo+json" id="imp"></span></div>
-  <p class="note">Os dados ficam guardados neste celular. Faça um backup em GeoJSON de vez em quando e mande para você mesmo ou para a equipe.</p>
+  <p class="note">${view==='ambas'?'':'Imagem, planilha e KML saem só com a rede de '+NET[view].toLowerCase()+' (escolhida no topo do mapa). '}O backup em GeoJSON leva sempre tudo. Os dados ficam guardados neste celular: faça um backup de vez em quando.</p>
   <div class="sec">Legenda</div>
   <p class="note"><b>Linha normal</b> existente · <b>linha mais grossa</b> executada · <b>linha clara</b> projetada · <b>linha cinza</b> desativada. Quadrado azul = água (RG registro, HD hidrante, LA ligação). Círculo laranja = esgoto (PV poço de visita, CI caixa de inspeção, LE ligação).</p>
   <div class="acts"><button class="btn pri" data-a="closep">Fechar</button></div>`;
@@ -401,7 +401,7 @@ function geojson(){ return {type:'FeatureCollection',features:[...items.values()
   geometry:it.kind==='line'?{type:'LineString',coordinates:it.pts.map(p=>[p[1],p[0]])}:{type:'Point',coordinates:[it.pts[0][1],it.pts[0][0]]},properties:props(it)}))}; }
 function csv(){
   const H=['elemento','codigo','rede','situacao','dn_mm','material','logradouro','extensao_m','profundidade_m','lat_inicio','lon_inicio','lat_fim','lon_fim','observacao','atualizado'];
-  const rows=[...items.values()].map(it=>{ const a=it.pts[0], z=it.pts[it.pts.length-1], m=it.kind==='line'?len(it.pts):null;
+  const rows=[...items.values()].filter(i=>show[i.net]).map(it=>{ const a=it.pts[0], z=it.pts[it.pts.length-1], m=it.kind==='line'?len(it.pts):null;
     return [it.kind==='line'?'Trecho de rede':PT[it.pt].n,it.pt,NET[it.net],ST[it.st],it.dn,it.mat,it.rua,m==null?'':m.toFixed(1).replace('.',','),it.prof,
       String(a[0]).replace('.',','),String(a[1]).replace('.',','),it.kind==='line'?String(z[0]).replace('.',','):'',it.kind==='line'?String(z[1]).replace('.',','):'',it.obs,it.upd?fmDate(it.upd):'']; });
   return [H,...rows].map(r=>r.map(v=>{ v=String(v??''); return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }).join(';')).join('\n');
@@ -410,7 +410,7 @@ function kml(){
   const x=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
   const kc={agua:'ffd86515',esgoto:'ff007def'};
   const st=Object.keys(kc).map(n=>`<Style id="${n}"><LineStyle><color>${kc[n]}</color><width>4</width></LineStyle><IconStyle><color>${kc[n]}</color><scale>0.8</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle></Style>`).join('');
-  const pm=[...items.values()].map(it=>{ const p=props(it);
+  const pm=[...items.values()].filter(i=>show[i.net]).map(it=>{ const p=props(it);
     const name=it.kind==='line'?`${NET[it.net]}${it.dn?' DN '+it.dn:''} · ${ST[it.st]}`:`${it.pt} · ${PT[it.pt].n}`;
     const desc=[['Situação',p.situacao],['DN',p.dn],['Material',p.material],['Logradouro',p.logradouro],['Extensão (m)',p.extensao_m],['Profundidade (m)',p.profundidade_m],['Obs.',p.observacao],['Atualizado',p.atualizado]].filter(r=>r[1]!==''&&r[1]!=null).map(r=>r[0]+': '+r[1]).join('\n');
     const geo=it.kind==='line'?`<LineString><tessellate>1</tessellate><coordinates>${it.pts.map(q=>q[1]+','+q[0]+',0').join(' ')}</coordinates></LineString>`:`<Point><coordinates>${it.pts[0][1]},${it.pts[0][0]},0</coordinates></Point>`;
@@ -498,7 +498,11 @@ async function printArea(share){
 }
 
 /* ---------- camadas e aviso ---------- */
-document.querySelectorAll('.tg').forEach(b=>b.onclick=()=>{ show[b.dataset.net]=!show[b.dataset.net]; b.setAttribute('aria-pressed',show[b.dataset.net]); render(); });
+function setView(v){ if(!['ambas','agua','esgoto'].includes(v)) v='ambas'; view=v; show={agua:v!=='esgoto',esgoto:v!=='agua'}; lsSet('view-redes',v);
+  document.querySelectorAll('.tg').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===v));
+  if(cur&&!show[cur.net]) closeSheet(true); render(); if(!panelEl.hidden) renderPanel(); }
+document.querySelectorAll('.tg').forEach(b=>b.onclick=()=>setView(b.dataset.view));
+setView(view);
 let tt=0;
 function toast(msg,act,fn){ const t=$('#toast'); t.querySelector('span').textContent=msg; const b=t.querySelector('button'); b.textContent=act||'';
   b.onclick=()=>{ t.classList.remove('on'); fn&&fn(); }; t.classList.add('on'); clearTimeout(tt); tt=setTimeout(()=>t.classList.remove('on'),act?6000:2600); }
