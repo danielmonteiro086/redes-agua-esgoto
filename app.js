@@ -53,9 +53,40 @@ map.on('dragstart',()=>{ if(follow){ follow=false; updLoc(); } });
 const ll = p => L.latLng(p[0],p[1]);
 const len = pts => { let L2=0; for(let i=1;i<pts.length;i++) L2 += map.distance(ll(pts[i-1]),ll(pts[i])); return L2; };
 function midLL(pts){ const half=len(pts)/2; let a=0; for(let i=1;i<pts.length;i++){ const d=map.distance(ll(pts[i-1]),ll(pts[i])); if(a+d>=half){ const t=d?(half-a)/d:0; return [pts[i-1][0]+(pts[i][0]-pts[i-1][0])*t, pts[i-1][1]+(pts[i][1]-pts[i-1][1])*t]; } a+=d; } return pts[0]; }
-function snap(latlng,net){ const p=map.latLngToContainerPoint(latlng); let best=null, bd=18;
+function snapHit(latlng,net){ const p=map.latLngToContainerPoint(latlng); let best=null, bd=18;
   for(const it of items.values()) if(!net||it.net===net) for(const q of it.pts){ const d=p.distanceTo(map.latLngToContainerPoint(ll(q))); if(d<bd){ bd=d; best=q; } }
-  return best ? [best[0],best[1]] : [r7(latlng.lat), r7(latlng.lng)]; }
+  return best ? [best[0],best[1]] : null; }
+
+/* ---------- seguir a rua (OSRM / OpenStreetMap) ---------- */
+let road = lsGet('road', true), busy = Promise.resolve(), pending = 0, failT = 0;
+const OSRM = 'https://routing.openstreetmap.de/routed-foot';
+async function osrm(path){ const ctl=new AbortController(), t=setTimeout(()=>ctl.abort(),8000);
+  try{ const r=await fetch(OSRM+path,{signal:ctl.signal}); if(!r.ok) throw new Error('osrm'); return await r.json(); } finally{ clearTimeout(t); } }
+function roadFail(){ if(Date.now()-failT>20000){ failT=Date.now(); toast('Sem acesso às ruas agora — ligando os pontos em linha reta'); } }
+async function toRoad(p){
+  try{ const j=await osrm(`/nearest/v1/foot/${p[1]},${p[0]}?number=1`); const w=j.waypoints&&j.waypoints[0];
+    if(w && w.distance<40) return [r7(w.location[1]),r7(w.location[0])]; }catch(e){ roadFail(); }
+  return p; }
+async function roadPath(a,b){
+  try{ const j=await osrm(`/route/v1/foot/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`); const rt=j.routes&&j.routes[0];
+    const straight=map.distance(ll(a),ll(b));
+    if(rt && rt.geometry && rt.distance <= straight*1.6+40){ const c=rt.geometry.coordinates.map(q=>[r7(q[1]),r7(q[0])]); c[c.length-1]=b; return c.slice(1); } }
+  catch(e){ roadFail(); }
+  return [b]; }
+function addDraftPoint(p, exact){
+  if(!draft) draft={net:mode,pts:[],segs:[]};
+  const d=draft;
+  if(!road){ d.pts.push(p); d.segs.push(1); drawDraft(); updBar(); return; }
+  pending++; updBar();
+  busy = busy.then(async()=>{
+    const q = exact ? p : await toRoad(p);
+    if(draft!==d) return;
+    if(!d.pts.length){ d.pts.push(q); d.segs.push(1); return; }
+    const add = await roadPath(d.pts[d.pts.length-1], q);
+    if(draft!==d) return;
+    d.pts.push(...add); d.segs.push(add.length);
+  }).catch(()=>{}).then(()=>{ pending--; drawDraft(); updBar(); });
+}
 
 /* ---------- desenho ---------- */
 let curPolys=[];
@@ -114,10 +145,14 @@ map.on('click',e=>tapAt(e.latlng,true));
 function itemClick(id,latlng){ if(mode==='sel'){ if(!cur||cur.id!==id) openItem(id); } else tapAt(latlng,true); }
 function tapAt(latlng,doSnap){
   const net = (mode==='agua'||mode==='esgoto') ? mode : mode==='ponto' ? PT[ptype].net : null;
-  const p = doSnap ? snap(latlng,net) : [r7(latlng.lat),r7(latlng.lng)];
+  const hit = doSnap ? snapHit(latlng,net) : null, p = hit || [r7(latlng.lat),r7(latlng.lng)];
   if(mode==='sel'){ if(cur) closeSheet(true); $('#results').hidden=true; }
-  else if(mode==='agua'||mode==='esgoto'){ if(!draft) draft={net:mode,pts:[]}; draft.pts.push(p); drawDraft(); updBar(); }
-  else if(mode==='ponto') newPoint(p);
+  else if(mode==='agua'||mode==='esgoto') addDraftPoint(p, !!hit);
+  else if(mode==='ponto') placePoint(p, !!hit);
+}
+async function placePoint(p, exact){
+  if(road && !exact){ pending++; updBar(); try{ p = await toRoad(p); } finally{ pending--; updBar(); } }
+  if(mode==='ponto') newPoint(p);
 }
 function hereOk(){
   if(!me){ toast('Aguardando sinal do GPS…'); startGPS(); return null; }
@@ -135,14 +170,16 @@ function setMode(m){
   updBar(); render();
 }
 document.querySelectorAll('.tool').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
+const roadBtn=()=>`<button class="btn tgl" data-a="road" aria-pressed="${road}">${road?'✓ ':''}Seguir a rua</button>`;
 function updBar(){
   const bar=$('#drawbar'); let h='';
   if(mode==='agua'||mode==='esgoto'){
-    const n=draft?draft.pts.length:0, nm=NET[mode];
-    h = !n ? `<p><b style="color:${COL[mode]}">${nm}:</b> toque no mapa no início da rede, ou use <b>Aqui (GPS)</b> estando no local. Depois marque cada curva.</p><button class="btn gpsb" data-a="here">+ Aqui (GPS)</button>`
-      : `<p><b>${n} ponto${n>1?'s':''}</b> · ${fmM(len(draft.pts))}</p><button class="btn gpsb" data-a="here">+ Aqui (GPS)</button><button class="btn" data-a="undo">Desfazer</button><button class="btn" data-a="cancel">Cancelar</button><button class="btn pri" data-a="done"${n<2?' disabled':''}>Concluir</button>`;
+    const n=draft?draft.segs.length:0, nm=NET[mode];
+    const info = pending ? 'Buscando a rua…' : !n ? `<b style="color:${COL[mode]}">${nm}:</b> toque no início da rede e depois no fim de cada trecho${road?' — a linha acompanha a rua':''}.` : `<b>${n} ponto${n>1?'s':''}</b> · ${fmM(len(draft.pts))}`;
+    h = `<p>${info}</p>${roadBtn()}<button class="btn gpsb" data-a="here">+ Aqui (GPS)</button>`
+      + (n ? `<button class="btn" data-a="undo">Desfazer</button><button class="btn" data-a="cancel">Cancelar</button><button class="btn pri" data-a="done"${n<2&&!pending?' disabled':''}>Concluir</button>` : '');
   } else if(mode==='ponto'){
-    h = `<div class="pts">${Object.entries(PT).map(([k,v])=>`<button class="pt" data-pt="${k}" style="--c:${COL[v.net]}" aria-pressed="${k===ptype}">${k} · ${v.n}</button>`).join('')}</div><p>Escolha o tipo e toque no mapa, ou marque onde você está.</p><button class="btn gpsb" data-a="herePt">Marcar aqui (GPS)</button>`;
+    h = `<div class="pts">${Object.entries(PT).map(([k,v])=>`<button class="pt" data-pt="${k}" style="--c:${COL[v.net]}" aria-pressed="${k===ptype}">${k} · ${v.n}</button>`).join('')}</div><p>${pending?'Buscando a rua…':'Escolha o tipo e toque no mapa, ou marque onde você está.'}</p>${roadBtn()}<button class="btn gpsb" data-a="herePt">Marcar aqui (GPS)</button>`;
   } else if(!items.size){
     h = `<p><b>Comece:</b> toque em <b style="color:var(--agua)">Rede de água</b> ou <b style="color:var(--esg)">Rede de esgoto</b> e marque o traçado no mapa. Toque numa rede já desenhada para editar.</p>`;
   }
@@ -152,16 +189,17 @@ $('#drawbar').addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b) return;
   if(b.dataset.pt){ ptype=b.dataset.pt; updBar(); return; }
   const a=b.dataset.a;
-  if(a==='here'){ const p=hereOk(); if(!p) return; if(!draft) draft={net:mode,pts:[]}; draft.pts.push(p); map.panTo(ll(p)); }
-  else if(a==='herePt'){ const p=hereOk(); if(!p) return; map.panTo(ll(p)); newPoint(p); return; }
-  else if(a==='undo'){ draft.pts.pop(); if(!draft.pts.length) draft=null; }
+  if(a==='road'){ road=!road; lsSet('road',road); toast(road?'A linha vai acompanhar a rua':'Linha reta entre os pontos'); updBar(); return; }
+  if(a==='here'){ const p=hereOk(); if(!p) return; map.panTo(ll(p)); addDraftPoint(p,false); return; }
+  else if(a==='herePt'){ const p=hereOk(); if(!p) return; map.panTo(ll(p)); placePoint(p,false); return; }
+  else if(a==='undo'){ if(pending) return; const k=draft.segs.pop()||1; draft.pts.splice(-k); if(!draft.segs.length) draft=null; }
   else if(a==='cancel') draft=null;
-  else if(a==='done'){ finishDraft(); return; }
+  else if(a==='done'){ busy.then(()=>finishDraft()); return; }
   drawDraft(); updBar();
 });
 document.addEventListener('keydown',e=>{ if(e.target.closest('input,textarea'))return;
   if(e.key==='Escape'){ if(cur) closeSheet(true); else if(!$('#panel').hidden) $('#panel').hidden=true; else { draft=null; drawDraft(); updBar(); } }
-  if(e.key==='Enter'&&draft) finishDraft(); });
+  if(e.key==='Enter'&&draft) busy.then(()=>finishDraft()); });
 
 /* ---------- ficha ---------- */
 const sheetEl=$('#sheet'), panelEl=$('#panel');
