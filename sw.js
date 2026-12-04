@@ -1,5 +1,5 @@
 // Service worker: app funciona sem internet e guarda os pedaços de mapa já vistos
-const APP = 'redes-app-v2';
+const APP = 'redes-app-v3';
 const TILES = 'redes-tiles-v1';
 const SHELL = ['./', './index.html', './app.js', './manifest.webmanifest',
   './vendor/leaflet/leaflet.js', './vendor/leaflet/leaflet.css',
@@ -24,6 +24,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+  if (TILE_HOSTS.includes(url.hostname) && req.mode === 'cors') return; // imagem para impressão: vai direto à internet
   if (TILE_HOSTS.includes(url.hostname)) {
     e.respondWith(caches.open(TILES).then(async c => {
       const hit = await c.match(req);

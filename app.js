@@ -334,6 +334,7 @@ function renderPanel(){
   <div class="sec">Atualizações recentes</div>
   <div class="list">${recent.map(i=>`<button data-go="${esc(i.id)}"><span class="sw" style="--c:${COL[i.net]}"></span><span>${esc(i.kind==='line'?'Rede de '+NET[i.net].toLowerCase()+(i.dn?' DN '+i.dn:''):PT[i.pt].n)} · ${esc(ST[i.st])}<small>${esc(i.rua||'sem logradouro')}${i.kind==='line'?' · '+fmM(len(i.pts)):''}${i.upd?' · '+esc(fmDate(i.upd)):''}</small></span></button>`).join('')||'<p class="note">—</p>'}</div>
   <div class="sec">Exportar e compartilhar</div>
+  <div class="ex"><span><b>Imagem da área marcada</b><small>Mapa com todas as redes visíveis, legenda, escala e data — para imprimir ou mandar</small></span><button class="btn" data-x="png">Baixar</button><button class="btn" data-x="png" data-share="1">Enviar</button></div>
   <div class="ex"><span>Planilha (CSV)<small>Abre no Excel: extensões, DN, material, coordenadas</small></span><button class="btn" data-x="csv">Baixar</button><button class="btn" data-x="csv" data-share="1">Enviar</button></div>
   <div class="ex"><span>Google Earth / My Maps (KML)<small>Redes coloridas sobre o mapa do Google</small></span><button class="btn" data-x="kml">Baixar</button><button class="btn" data-x="kml" data-share="1">Enviar</button></div>
   <div class="ex"><span>GeoJSON (backup e SIG)<small>Também serve para passar o cadastro a outro celular</small></span><button class="btn" data-x="geojson">Baixar</button><button class="btn" data-x="geojson" data-share="1">Enviar</button></div>
@@ -352,6 +353,7 @@ panelEl.addEventListener('click',e=>{
   if(b.dataset.a==='closep'){ panelEl.hidden=true; return; }
   const x=b.dataset.x; if(!x) return;
   const share=!!b.dataset.share, base='redes-'+stamp();
+  if(x==='png'){ printArea(share); return; }
   if(x==='csv') out(base+'.csv','﻿'+csv(),'text/csv',share);
   if(x==='kml') out(base+'.kml',kml(),'application/vnd.google-earth.kml+xml',share);
   if(x==='geojson') out(base+'.geojson',JSON.stringify(geojson()),'application/geo+json',share);
@@ -395,13 +397,80 @@ function kml(){
   return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Redes de água e esgoto ${stamp()}</name>${st}\n${pm}\n</Document></kml>`;
 }
 async function out(name,text,mime,share){
-  const blob=new Blob([text],{type:mime});
+  const blob=text instanceof Blob ? text : new Blob([text],{type:mime});
   if(share){ try{ const file=new File([blob],name,{type:mime});
       if(navigator.canShare&&navigator.canShare({files:[file]})){ await navigator.share({files:[file],title:name}); return; } }
     catch(e){ if(e&&e.name==='AbortError') return; }
     toast('Este aparelho não permite enviar direto — o arquivo foi baixado'); }
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click();
   setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },3000);
+}
+
+/* ---------- imagem da área marcada ---------- */
+const TILE={ruas:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',sat:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'};
+const loadImg=u=>new Promise(res=>{ const i=new Image(); i.crossOrigin='anonymous'; i.onload=()=>res(i); i.onerror=()=>res(null); i.src=u; });
+let printing=false;
+async function printArea(share){
+  if(printing) return;
+  const its=[...items.values()].filter(i=>show[i.net]);
+  if(!its.length){ toast('Nada marcado para gerar a imagem'); return; }
+  printing=true; toast('Gerando a imagem da área…');
+  try{
+    let b=L.latLngBounds(its.flatMap(i=>i.pts.map(ll)));
+    if(map.distance(b.getNorthWest(),b.getSouthEast())<60) b=b.getCenter().toBounds(120);
+    b=b.pad(.12);
+    const MAX=2200; let z=19, p1, p2;
+    for(;z>=10;z--){ p1=map.project(b.getNorthWest(),z); p2=map.project(b.getSouthEast(),z); if(p2.x-p1.x<=MAX && p2.y-p1.y<=MAX) break; }
+    let x0=Math.floor(p1.x), y0=Math.floor(p1.y), w=Math.ceil(p2.x-p1.x), h=Math.ceil(p2.y-p1.y);
+    if(w<1100){ x0-=Math.round((1100-w)/2); w=1100; } if(h<800){ y0-=Math.round((800-h)/2); h=800; }
+    const HEAD=170, FOOT=70, cv=document.createElement('canvas'); cv.width=w; cv.height=h+HEAD+FOOT;
+    const g=cv.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,cv.width,cv.height); g.fillStyle='#e9edf0'; g.fillRect(0,HEAD,w,h);
+    const jobs=[], tx1=Math.floor((x0+w)/256), ty1=Math.floor((y0+h)/256);
+    for(let tx=Math.floor(x0/256); tx<=tx1; tx++) for(let ty=Math.floor(y0/256); ty<=ty1; ty++)
+      jobs.push(loadImg(TILE[baseName].replace('{z}',z).replace('{x}',tx).replace('{y}',ty)+'?print=1').then(im=>{ if(im) g.drawImage(im,tx*256-x0,HEAD+ty*256-y0); }));
+    await Promise.all(jobs);
+    const P=q=>{ const pt=map.project(ll(q),z); return [pt.x-x0, pt.y-y0+HEAD]; };
+    g.save(); g.beginPath(); g.rect(0,HEAD,w,h); g.clip(); g.lineCap='round'; g.lineJoin='round';
+    const order={desativada:0,existente:1,projetada:2,executada:3};
+    const lines=its.filter(i=>i.kind==='line').sort((a,c)=>order[a.st]-order[c.st]);
+    for(const it of lines){ const pts=it.pts.map(P);
+      g.beginPath(); pts.forEach((q,i)=>i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]));
+      g.strokeStyle='#fff'; g.globalAlpha=.85; g.lineWidth=(it.st==='executada'?10:7)+4; g.stroke();
+      g.strokeStyle=it.st==='desativada'?'#8a9299':COL[it.net]; g.globalAlpha=it.st==='projetada'?.55:1; g.lineWidth=it.st==='executada'?10:7; g.stroke(); g.globalAlpha=1; }
+    g.font='700 17px Barlow, sans-serif'; g.textAlign='center'; g.textBaseline='middle';
+    for(const it of lines) if(it.dn){ const m=P(midLL(it.pts)), t='DN '+it.dn;
+      g.lineWidth=5; g.strokeStyle='#fff'; g.strokeText(t,m[0],m[1]-24); g.fillStyle=it.st==='desativada'?'#5b6570':COL[it.net]; g.fillText(t,m[0],m[1]-24); }
+    g.font='700 13px Barlow, sans-serif';
+    for(const it of its.filter(i=>i.kind==='point')){ const [x,y]=P(it.pts[0]), r=15;
+      g.fillStyle=it.st==='desativada'?'#8a9299':COL[it.net]; g.strokeStyle='#fff'; g.lineWidth=3; g.globalAlpha=it.st==='projetada'?.6:1;
+      g.beginPath(); if(it.net==='esgoto') g.arc(x,y,r,0,Math.PI*2); else if(g.roundRect) g.roundRect(x-r,y-r,2*r,2*r,5); else g.rect(x-r,y-r,2*r,2*r);
+      g.fill(); g.stroke(); g.globalAlpha=1; g.fillStyle='#fff'; g.fillText(it.pt,x,y+1); }
+    g.restore();
+    // cabeçalho
+    g.textAlign='left'; g.textBaseline='alphabetic'; g.fillStyle='#15191d';
+    g.font='700 38px "Barlow Condensed", Barlow, sans-serif'; g.fillText('Cadastro de redes de água e esgoto',28,52);
+    g.font='500 19px Barlow, sans-serif'; g.fillStyle='#5b6570'; g.fillText('Gerado em '+new Date().toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}),28,82);
+    let lx=28; const ly=128;
+    for(const n of ['agua','esgoto']){ if(!show[n]) continue;
+      const ls=its.filter(i=>i.kind==='line'&&i.net===n), m=ls.reduce((a,i)=>a+len(i.pts),0), np=its.filter(i=>i.kind==='point'&&i.net===n).length;
+      const t=`${NET[n]}: ${ls.length} trecho${ls.length===1?'':'s'} · ${fmM(m)}${np?` · ${np} ponto${np===1?'':'s'}`:''}`;
+      g.fillStyle=COL[n]; g.fillRect(lx,ly-9,36,8); g.fillStyle='#15191d'; g.font='600 20px Barlow, sans-serif'; g.fillText(t,lx+46,ly); lx+=g.measureText(t).width+90; }
+    g.font='500 16px Barlow, sans-serif'; g.fillStyle='#5b6570';
+    g.fillText('Linha normal: existente · mais grossa: executada · clara: projetada · cinza: desativada',28,158);
+    // rodapé: escala, norte e créditos
+    const mpp=40075016.686*Math.cos(b.getCenter().lat*Math.PI/180)/Math.pow(2,z+8);
+    const nice=[5,10,20,25,50,100,200,250,500,1000,2000].find(v=>v/mpp>=120)||2000, bw=nice/mpp, fy=HEAD+h+42;
+    g.fillStyle='#15191d'; g.fillRect(28,fy,bw,6); g.fillRect(28,fy-8,3,14); g.fillRect(28+bw-3,fy-8,3,14);
+    g.font='600 17px Barlow, sans-serif'; g.fillText(nice>=1000?(nice/1000)+' km':nice+' m',38+bw,fy+7);
+    g.font='700 22px Barlow, sans-serif'; g.textAlign='center'; g.fillText('N',w/2,fy+6);
+    g.beginPath(); g.moveTo(w/2,fy-30); g.lineTo(w/2-8,fy-14); g.lineTo(w/2+8,fy-14); g.closePath(); g.fill();
+    g.textAlign='right'; g.font='500 14px Barlow, sans-serif'; g.fillStyle='#5b6570';
+    g.fillText(baseName==='sat'?'Imagens © Esri, Maxar':'Mapa © colaboradores do OpenStreetMap',w-24,fy+7);
+    const blob=await new Promise(res=>cv.toBlob(res,'image/png'));
+    if(!blob) throw new Error('canvas');
+    await out('redes-area-'+stamp()+'.png',blob,'image/png',share);
+  }catch(e){ toast('Não foi possível gerar a imagem agora. Verifique a internet e tente de novo.'); }
+  finally{ printing=false; }
 }
 
 /* ---------- camadas e aviso ---------- */
