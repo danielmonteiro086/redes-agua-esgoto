@@ -1,5 +1,5 @@
 // Service worker: app funciona sem internet e guarda os pedaços de mapa já vistos
-const APP = 'redes-app-v1';
+const APP = 'redes-app-v2';
 const TILES = 'redes-tiles-v1';
 const SHELL = ['./', './index.html', './app.js', './manifest.webmanifest',
   './vendor/leaflet/leaflet.js', './vendor/leaflet/leaflet.css',
@@ -37,11 +37,10 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (url.origin === self.location.origin) {
-    // usa o que está guardado e atualiza por trás (nova versão vale na próxima abertura)
+    // busca a versão nova na internet; sem internet usa a cópia guardada
     e.respondWith(caches.open(APP).then(async c => {
-      const hit = await c.match(req, {ignoreSearch: true});
-      const net = fetch(req).then(res => { if (res.ok) c.put(req, res.clone()); return res; }).catch(() => null);
-      return hit || (await net) || c.match('./index.html');
+      try { const res = await fetch(req, {cache: 'no-cache'}); if (res.ok) c.put(req, res.clone()); return res; }
+      catch (err) { return (await c.match(req, {ignoreSearch: true})) || c.match('./index.html'); }
     }));
   }
 });

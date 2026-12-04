@@ -53,8 +53,8 @@ map.on('dragstart',()=>{ if(follow){ follow=false; updLoc(); } });
 const ll = p => L.latLng(p[0],p[1]);
 const len = pts => { let L2=0; for(let i=1;i<pts.length;i++) L2 += map.distance(ll(pts[i-1]),ll(pts[i])); return L2; };
 function midLL(pts){ const half=len(pts)/2; let a=0; for(let i=1;i<pts.length;i++){ const d=map.distance(ll(pts[i-1]),ll(pts[i])); if(a+d>=half){ const t=d?(half-a)/d:0; return [pts[i-1][0]+(pts[i][0]-pts[i-1][0])*t, pts[i-1][1]+(pts[i][1]-pts[i-1][1])*t]; } a+=d; } return pts[0]; }
-function snap(latlng){ const p=map.latLngToContainerPoint(latlng); let best=null, bd=18;
-  for(const it of items.values()) for(const q of it.pts){ const d=p.distanceTo(map.latLngToContainerPoint(ll(q))); if(d<bd){ bd=d; best=q; } }
+function snap(latlng,net){ const p=map.latLngToContainerPoint(latlng); let best=null, bd=18;
+  for(const it of items.values()) if(!net||it.net===net) for(const q of it.pts){ const d=p.distanceTo(map.latLngToContainerPoint(ll(q))); if(d<bd){ bd=d; best=q; } }
   return best ? [best[0],best[1]] : [r7(latlng.lat), r7(latlng.lng)]; }
 
 /* ---------- desenho ---------- */
@@ -68,11 +68,10 @@ function render(){
   if(cur && mode==='sel' && cur.kind==='line') drawHandles();
 }
 function drawLine(it,z){
-  const c=COL[it.net], sel=cur&&cur.id===it.id, w=it.st==='executada'?7:5;
-  const dash = it.st==='projetada' ? '12 8' : it.st==='desativada' ? '1 9' : null;
-  if(sel) curPolys.push(L.polyline(it.pts,{renderer:canvas,color:'#d81b60',opacity:.35,weight:w+12,interactive:false}).addTo(gNet));
-  if(it.st==='executada') curPolys.push(L.polyline(it.pts,{renderer:canvas,color:'#fff',weight:w+4,interactive:false}).addTo(gNet));
-  const pl=L.polyline(it.pts,{renderer:canvas,color:c,weight:w,dashArray:dash,opacity:it.st==='desativada'?.6:1,lineCap:'round',lineJoin:'round',bubblingMouseEvents:false}).addTo(gNet);
+  const sel=cur&&cur.id===it.id, w=it.st==='executada'?7:5;
+  const c=it.st==='desativada'?'#8a9299':COL[it.net], op=it.st==='projetada'?.5:.95;
+  if(sel) curPolys.push(L.polyline(it.pts,{renderer:canvas,color:'#d81b60',opacity:.3,weight:w+12,interactive:false}).addTo(gNet));
+  const pl=L.polyline(it.pts,{renderer:canvas,color:c,weight:w,opacity:op,lineCap:'round',lineJoin:'round',bubblingMouseEvents:false}).addTo(gNet);
   if(sel) curPolys.push(pl);
   pl.on('click',e=>itemClick(it.id,e.latlng));
   if(it.dn && z>=17) L.marker(midLL(it.pts),{interactive:false,keyboard:false,icon:L.divIcon({className:'dn',iconSize:[0,0],html:`<span style="color:${c}">DN ${esc(it.dn)}</span>`})}).addTo(gNet);
@@ -106,15 +105,16 @@ function drawHandles(){
 function drawDraft(){
   gDraft.clearLayers(); if(!draft) return;
   const c=COL[draft.net];
-  L.polyline(draft.pts,{renderer:canvas,color:c,weight:5,dashArray:'10 6',interactive:false}).addTo(gDraft);
-  draft.pts.forEach(p=>L.circleMarker(ll(p),{renderer:canvas,radius:6,color:c,weight:3,fillColor:'#fff',fillOpacity:1,interactive:false}).addTo(gDraft));
+  if(draft.pts.length===1) L.circleMarker(ll(draft.pts[0]),{renderer:canvas,radius:4,stroke:false,fillColor:c,fillOpacity:1,interactive:false}).addTo(gDraft);
+  else L.polyline(draft.pts,{renderer:canvas,color:c,weight:5,opacity:.95,lineCap:'round',lineJoin:'round',interactive:false}).addTo(gDraft);
 }
 
 /* ---------- toques ---------- */
 map.on('click',e=>tapAt(e.latlng,true));
 function itemClick(id,latlng){ if(mode==='sel'){ if(!cur||cur.id!==id) openItem(id); } else tapAt(latlng,true); }
 function tapAt(latlng,doSnap){
-  const p = doSnap ? snap(latlng) : [r7(latlng.lat),r7(latlng.lng)];
+  const net = (mode==='agua'||mode==='esgoto') ? mode : mode==='ponto' ? PT[ptype].net : null;
+  const p = doSnap ? snap(latlng,net) : [r7(latlng.lat),r7(latlng.lng)];
   if(mode==='sel'){ if(cur) closeSheet(true); $('#results').hidden=true; }
   else if(mode==='agua'||mode==='esgoto'){ if(!draft) draft={net:mode,pts:[]}; draft.pts.push(p); drawDraft(); updBar(); }
   else if(mode==='ponto') newPoint(p);
@@ -128,7 +128,7 @@ function hereOk(){
 /* ---------- modos ---------- */
 function setMode(m){
   if(cur) closeSheet(true);
-  if(draft && draft.pts.length>1 && m!==draft.net) toast('Trecho não concluído foi descartado');
+  if(draft && draft.pts.length>1 && m!==draft.net) saveDraftQuiet();
   draft=null; drawDraft(); mode=m;
   document.querySelectorAll('.tool').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===m));
   map.getContainer().style.cursor = m==='sel' ? '' : 'crosshair';
@@ -170,6 +170,11 @@ function finishDraft(){
   const L1=last[draft.net];
   cur={id:uid(),kind:'line',net:draft.net,pt:'',pts:draft.pts,st:L1.st,dn:L1.dn,mat:L1.mat,rua:L1.rua,prof:'',obs:'',upd:0};
   draft=null; drawDraft(); curNew=true; updBar(); showSheet(); render();
+}
+function saveDraftQuiet(){
+  const L1=last[draft.net], id=uid();
+  items.set(id,{id,kind:'line',net:draft.net,pt:'',pts:draft.pts,st:L1.st,dn:L1.dn,mat:L1.mat,rua:L1.rua,prof:'',obs:'',upd:Date.now()});
+  persist(); toast('Trecho de '+NET[draft.net].toLowerCase()+' salvo — toque nele para completar a ficha');
 }
 function newPoint(p){
   if(cur) closeSheet(true);
@@ -297,7 +302,7 @@ function renderPanel(){
   <div class="wrap"><span class="btn file">Importar GeoJSON<input type="file" accept=".geojson,.json,application/json,application/geo+json" id="imp"></span></div>
   <p class="note">Os dados ficam guardados neste celular. Faça um backup em GeoJSON de vez em quando e mande para você mesmo ou para a equipe.</p>
   <div class="sec">Legenda</div>
-  <p class="note"><b>Linha cheia</b> existente · <b>contorno branco</b> executada · <b>tracejada</b> projetada · <b>pontilhada</b> desativada. Quadrado azul = água (RG registro, HD hidrante, LA ligação). Círculo laranja = esgoto (PV poço de visita, CI caixa de inspeção, LE ligação).</p>
+  <p class="note"><b>Linha normal</b> existente · <b>linha mais grossa</b> executada · <b>linha clara</b> projetada · <b>linha cinza</b> desativada. Quadrado azul = água (RG registro, HD hidrante, LA ligação). Círculo laranja = esgoto (PV poço de visita, CI caixa de inspeção, LE ligação).</p>
   <div class="acts"><button class="btn pri" data-a="closep">Fechar</button></div>`;
 }
 panelEl.addEventListener('click',e=>{
