@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Redes Água e Esgoto</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#fff;--ink:#15191d;--mut:#5b6570;--line:#dde2e7;--card:#fff;--soft:#f1f3f5;--agua:#1565d8;--esg:#ef7d00;--sel:#d81b60}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;overflow:hidden;display:flex;flex-direction:column;height:100dvh;padding-top:env(safe-area-inset-top)}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:3px solid var(--agua);outline-offset:2px}
+.top{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--card);border-bottom:1px solid var(--line);z-index:1001;position:relative}
+.brand{font:700 21px/1 'Barlow Condensed',sans-serif;white-space:nowrap}.brand i{font-style:normal;color:var(--agua)}.brand b{color:var(--esg)}
+.search{flex:1;position:relative;max-width:520px}
+.search input{width:100%;height:46px;border:1px solid var(--line);border-radius:23px;background:var(--soft);padding:0 16px;font-size:16px}
+.results{position:absolute;left:0;right:0;top:52px;background:var(--card);border-radius:14px;box-shadow:0 6px 24px #0003;overflow:hidden}
+.results button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 14px;min-height:48px;font-size:15px}
+.results small{display:block;color:var(--mut);font-size:13px}
+.ib{height:46px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--soft);font-weight:600;white-space:nowrap}
+.wrapmap{position:relative;flex:1}
+#map{position:absolute;inset:0;background:#e9edf0}
+.leaflet-container{font:inherit}
+.leaflet-control-attribution{font-size:11px}
+.fl{position:absolute;z-index:1000}
+.legend{left:10px;top:10px;display:flex;gap:8px;flex-wrap:wrap}
+.tg{height:40px;padding:0 14px;border-radius:20px;border:0;background:var(--card);box-shadow:0 1px 5px #0003;font-weight:600;display:flex;align-items:center;gap:8px}
+.tg::before{content:"";width:20px;height:5px;border-radius:3px;background:var(--c)}
+.tg[aria-pressed=false]{opacity:.55}.tg[aria-pressed=false]::before{background:var(--mut)}
+.rt{right:10px;top:10px;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+.rb{right:10px;bottom:18px;display:flex;flex-direction:column;gap:10px;align-items:flex-end}
+.fab{width:52px;height:52px;border:0;border-radius:50%;background:var(--card);box-shadow:0 2px 8px #0004;display:grid;place-items:center}
+.fab svg{width:26px;height:26px}
+.fab.on{color:var(--agua)}
+.pill{height:40px;padding:0 14px;border:0;border-radius:20px;background:var(--card);box-shadow:0 1px 5px #0003;font-weight:600}
+.gps{font-size:13px;background:var(--card);border-radius:14px;padding:4px 10px;box-shadow:0 1px 5px #0003;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.gps::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--mut)}
+.gps.ok::before{background:#2e9d52}.gps.warn::before{background:#d99a00}.gps.busy::before{background:var(--agua)}
+.drawbar{left:10px;right:74px;bottom:18px;background:var(--card);border-radius:14px;box-shadow:0 4px 18px #0004;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;max-width:720px}
+.drawbar p{margin:0;flex:1 1 220px;font-size:15px}
+.btn{height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--soft);font-weight:600;white-space:nowrap}
+.btn.pri{background:var(--ink);color:#fff;border-color:var(--ink)}
+.btn.gpsb{background:var(--agua);color:#fff;border-color:var(--agua)}
+.btn:disabled{opacity:.45}
+.btn.dan{color:#c62828}.btn.dan.arm{background:#c62828;color:#fff;border-color:#c62828}
+.pts{display:flex;gap:6px;flex-wrap:wrap;width:100%}
+.pt{height:40px;padding:0 12px;border-radius:20px;border:1px solid var(--line);background:var(--soft);font-weight:600;font-size:14px}
+.pt[aria-pressed=true]{color:#fff;background:var(--c);border-color:var(--c)}
+.tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line);z-index:1001}
+.tool{height:58px;border:0;border-radius:12px;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font:600 15px/1 'Barlow Condensed',sans-serif;color:var(--mut)}
+.tool svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tool[aria-pressed=true]{background:var(--soft);color:var(--ink)}
+.tool.agua{color:var(--agua)}.tool.esg{color:var(--esg)}
+.tool.agua[aria-pressed=true]{background:var(--agua);color:#fff}.tool.esg[aria-pressed=true]{background:var(--esg);color:#fff}
+.sheet,.panel{position:fixed;left:0;right:0;bottom:0;overflow:auto;background:var(--card);border-radius:18px 18px 0 0;box-shadow:0 -6px 30px #0005;z-index:1100;padding:4px 16px calc(14px + env(safe-area-inset-bottom));overscroll-behavior:contain}
+.sheet{max-height:58dvh}.panel{max-height:88dvh}
+@media(min-width:900px){.sheet,.panel{left:auto;right:14px;top:80px;bottom:90px;width:420px;max-height:none;border-radius:16px}}
+.grab{width:44px;height:5px;border-radius:3px;background:var(--line);margin:8px auto 10px}
+h2{font:700 27px/1.1 'Barlow Condensed',sans-serif;margin:0 0 4px}
+.meta{color:var(--mut);font-size:15px;margin:0 0 14px}.meta b{color:var(--ink)}.meta a{color:var(--agua)}
+.f{display:grid;gap:6px;margin-bottom:12px}
+.f>span{font-size:14px;font-weight:600;color:var(--mut)}
+.f input,.f textarea{height:46px;border:1px solid var(--line);border-radius:10px;background:var(--soft);padding:0 12px;font-size:16px;width:100%}
+.f textarea{height:80px;padding:10px 12px;resize:vertical}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{flex:1 1 auto;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--soft);font-weight:600;font-size:15px}
+.seg button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+.seg button.a[aria-pressed=true]{background:var(--agua);border-color:var(--agua)}
+.seg button.e[aria-pressed=true]{background:var(--esg);border-color:var(--esg)}
+.acts{display:flex;gap:8px;flex-wrap:wrap;position:sticky;bottom:calc(-14px - env(safe-area-inset-bottom));background:var(--card);padding:10px 0 4px}
+.acts .pri{flex:1}
+.note{font-size:14px;color:var(--mut)}
+table{width:100%;border-collapse:collapse;font-size:15px}
+td{padding:9px 4px;border-bottom:1px solid var(--line)}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+tr.tot td{font-weight:700}
+.sw{display:inline-block;width:16px;height:5px;border-radius:3px;background:var(--c);vertical-align:middle;margin-right:8px}
+.list button{display:flex;width:100%;text-align:left;gap:10px;align-items:center;min-height:52px;border:0;border-bottom:1px solid var(--line);background:none;padding:6px 2px}
+.list small{color:var(--mut);display:block;font-size:13px}
+.sec{margin:22px 0 8px;font:700 19px/1.2 'Barlow Condensed',sans-serif}
+.ex{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;margin-bottom:8px}
+.ex small{display:block;color:var(--mut);font-size:13px}
+.wrap{display:flex;gap:8px;flex-wrap:wrap}
+.file{position:relative;overflow:hidden;display:inline-flex;align-items:center}
+.file input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:0}
+.toast{position:fixed;left:50%;top:calc(70px + env(safe-area-inset-top));transform:translateX(-50%);background:var(--ink);color:#fff;padding:8px 8px 8px 16px;border-radius:12px;font-size:15px;z-index:1200;display:flex;gap:10px;align-items:center;max-width:92vw;box-shadow:0 4px 16px #0004;transition:opacity .2s}
+.toast:not(.on){opacity:0;pointer-events:none}
+.toast button{height:36px;border:0;border-radius:8px;padding:0 12px;background:#fff;color:var(--ink);font-weight:700}
+.toast button:empty{display:none}
+/* marcadores */
+.pm{display:grid;place-items:center}
+.pm div{width:24px;height:24px;display:grid;place-items:center;color:#fff;font:700 10px/1 Barlow,sans-serif;border:2.5px solid #fff;box-shadow:0 1px 4px #0006}
+.pm .ci{border-radius:50%}.pm .sq{border-radius:5px}
+.pm .projetada{border-style:dashed}.pm .desativada{opacity:.55}
+.pm.sel div{outline:4px solid #d81b6080}
+.vx div{width:18px;height:18px;border-radius:50%;background:#fff;border:3px solid var(--sel);box-shadow:0 1px 4px #0005}
+.mdh div{width:14px;height:14px;border-radius:50%;background:#ffffffcc;border:2px solid var(--sel);display:grid;place-items:center;font:700 11px/1 Barlow;color:var(--sel)}
+.dn span{position:absolute;transform:translate(-50%,-150%);white-space:nowrap;font:700 12.5px/1 Barlow,sans-serif;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff}
+.me div{width:20px;height:20px;border-radius:50%;background:#1a73e8;border:3px solid #fff;box-shadow:0 0 0 1px #0002,0 2px 6px #0005}
+@media(max-width:600px){.brand{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><i>Água</i> &amp; <b>Esgoto</b></div>
+  <form class="search" id="fSearch" autocomplete="off"><input id="q" type="search" placeholder="Pesquisar rua, local ou coordenada" enterkeyhint="search" aria-label="Pesquisar"><div class="results" id="results" hidden></div></form>
+  <button class="ib" id="btnPanel">Resumo</button>
+</header>
+<div class="wrapmap">
+  <div id="map" aria-label="Mapa"></div>
+  <div class="fl legend">
+    <button class="tg" data-net="agua" style="--c:var(--agua)" aria-pressed="true">Água</button>
+    <button class="tg" data-net="esgoto" style="--c:var(--esg)" aria-pressed="true">Esgoto</button>
+  </div>
+  <div class="fl rt">
+    <button class="pill" id="btnBase">Satélite</button>
+    <span class="gps" id="gps">GPS desligado</span>
+  </div>
+  <div class="fl rb">
+    <button class="fab" id="btnLoc" aria-label="Minha localização"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg></button>
+  </div>
+  <div class="fl drawbar" id="drawbar" hidden></div>
+</div>
+<nav class="tools" aria-label="Ferramentas">
+  <button class="tool" data-mode="sel" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M5 3l14 7.5-6.2 1.8L10 19z"/></svg>Selecionar</button>
+  <button class="tool agua" data-mode="agua" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 3s6 6.8 6 11a6 6 0 0 1-12 0c0-4.2 6-11 6-11z"/></svg>Rede de água</button>
+  <button class="tool esg" data-mode="esgoto" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 18l6-7 5 4 7-9"/><circle cx="9" cy="11" r="1.6"/><circle cx="14" cy="15" r="1.6"/></svg>Rede de esgoto</button>
+  <button class="tool" data-mode="ponto" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/></svg>PV / Registro</button>
+</nav>
+<section id="sheet" class="sheet" hidden aria-label="Ficha do elemento"></section>
+<section id="panel" class="panel" hidden aria-label="Resumo e exportação"></section>
+<div id="toast" class="toast" role="status"><span></span><button></button></div>
+<datalist id="dlDn"><option>20</option><option>25</option><option>32</option><option>50</option><option>63</option><option>75</option><option>85</option><option>100</option><option>110</option><option>150</option><option>160</option><option>200</option><option>250</option><option>300</option><option>400</option></datalist>
+<datalist id="dlMat"><option>PVC</option><option>PVC ocre (esgoto)</option><option>PEAD</option><option>Ferro fundido</option><option>Manilha cerâmica</option><option>Concreto</option><option>Cimento amianto</option></datalist>
+<datalist id="dlRua"></datalist>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
