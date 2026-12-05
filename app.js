@@ -468,7 +468,7 @@ async function printArea(share){
     // ruas executadas (bloco no topo)
     const ex=rot.exe?await executedStreets(its):{}, exLines=[];
     { const mg=document.createElement('canvas').getContext('2d'); mg.font='500 19px Barlow, sans-serif';
-      for(const n of Object.keys(ex)){ const e=ex[n], head=`${NET[n]} (${e.count} trecho${e.count===1?'':'s'} · ${fmM(e.m)}): `;
+      for(const n of Object.keys(ex)){ const e=ex[n], head=`${NET[n]}: `;
         const body=e.names.length?e.names.join(', '):'logradouro não informado';
         wrapText(mg,head+body,Math.max(w-90,500)).forEach((t,i)=>exLines.push({n,t,first:i===0})); } }
     const EXH=exLines.length?40+exLines.length*27:0;
