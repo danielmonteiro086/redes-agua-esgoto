@@ -28,7 +28,7 @@ let items = new Map();
 for (const v of lsGet('items',[])) if (valid(v) && v.id) items.set(v.id, clean(v, v.id));
 let last = lsGet('last',{agua:{st:'existente',dn:'',mat:'PVC',rua:''},esgoto:{st:'existente',dn:'',mat:'PVC ocre (esgoto)',rua:''}});
 let cur=null, curNew=false, mode='sel', ptype='PV', draft=null, armDel=false;
-let rot=Object.assign({dn:true,len:false,tot:true},lsGet('rotulos',{})), view=lsGet('view-redes','ambas'), show={agua:view!=='esgoto',esgoto:view!=='agua'}, me=null, follow=false, watchId=null, gotFix=false;
+let rot=Object.assign({dn:true,len:false,tot:true,exe:true},lsGet('rotulos',{})), view=lsGet('view-redes','ambas'), show={agua:view!=='esgoto',esgoto:view!=='agua'}, me=null, follow=false, watchId=null, gotFix=false;
 function persist(){ if(!lsSet('items',[...items.values()])) toast('Memória do aparelho cheia — exporte um backup'); }
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch(e) {}
 
@@ -358,7 +358,7 @@ function renderPanel(){
   <div class="sec">Atualizações recentes</div>
   <div class="list">${recent.map(i=>`<button data-go="${esc(i.id)}"><span class="sw" style="--c:${COL[i.net]}"></span><span>${esc(i.kind==='line'?'Rede de '+NET[i.net].toLowerCase()+(i.dn?' DN '+i.dn:''):PT[i.pt].n)} · ${esc(ST[i.st])}<small>${esc(i.rua||'sem logradouro')}${i.kind==='line'?' · '+fmM(len(i.pts)):''}${i.upd?' · '+esc(fmDate(i.upd)):''}</small></span></button>`).join('')||'<p class="note">—</p>'}</div>
   <div class="sec">Rótulos no mapa e na imagem</div>
-  <div class="wrap">${[['dn','DN'],['len','Metragem de cada trecho'],['tot','Totais no topo da imagem']].map(([k,t])=>`<button class="btn tgl" data-rot="${k}" aria-pressed="${!!rot[k]}">${rot[k]?'✓ ':''}${t}</button>`).join('')}</div>
+  <div class="wrap">${[['dn','DN'],['len','Metragem de cada trecho'],['tot','Totais no topo da imagem'],['exe','Ruas executadas no topo da imagem']].map(([k,t])=>`<button class="btn tgl" data-rot="${k}" aria-pressed="${!!rot[k]}">${rot[k]?'✓ ':''}${t}</button>`).join('')}</div>
   <p class="note">Os rótulos dos trechos aparecem no mapa a partir de um zoom de quarteirão e sempre na imagem da área.</p>
   <div class="sec">Exportar e compartilhar</div>
   <div class="ex"><span><b>Imagem da área marcada</b><small>Mapa com todas as redes visíveis, legenda, escala e data — para imprimir ou mandar</small></span><button class="btn" data-x="png">Baixar</button><button class="btn" data-x="png" data-share="1">Enviar</button></div>
@@ -438,6 +438,20 @@ async function out(name,text,mime,share){
 const TILE={ruas:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',sat:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'};
 const loadImg=u=>new Promise(res=>{ const i=new Image(); i.crossOrigin='anonymous'; i.onload=()=>res(i); i.onerror=()=>res(null); i.src=u; });
 let printing=false;
+async function nearestName(p){
+  try{ const j=await osrm(`/nearest/v1/foot/${p[1]},${p[0]}?number=1`); const w=j.waypoints&&j.waypoints[0]; return w&&w.distance<40&&w.name?String(w.name).slice(0,80):''; }
+  catch(e){ return ''; } }
+async function executedStreets(its){
+  const out={};
+  for(const n of ['agua','esgoto']){ if(!show[n]) continue;
+    const ls=its.filter(i=>i.kind==='line'&&i.net===n&&i.st==='executada');
+    const names=await Promise.all(ls.map(it=>it.rua&&it.rua.trim()?Promise.resolve(it.rua.trim()):nearestName(midLL(it.pts))));
+    const u=[...new Set(names.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+    if(ls.length) out[n]={names:u,count:ls.length,m:ls.reduce((a,i)=>a+len(i.pts),0)}; }
+  return out; }
+function wrapText(g,text,maxW){ const words=text.split(' '), lines=[]; let cur='';
+  for(const wd of words){ const t=cur?cur+' '+wd:wd; if(g.measureText(t).width>maxW && cur){ lines.push(cur); cur=wd; } else cur=t; }
+  if(cur) lines.push(cur); return lines; }
 async function printArea(share){
   if(printing) return;
   const its=[...items.values()].filter(i=>show[i.net]);
@@ -451,7 +465,14 @@ async function printArea(share){
     for(;z>=10;z--){ p1=map.project(b.getNorthWest(),z); p2=map.project(b.getSouthEast(),z); if(p2.x-p1.x<=MAX && p2.y-p1.y<=MAX) break; }
     let x0=Math.floor(p1.x), y0=Math.floor(p1.y), w=Math.ceil(p2.x-p1.x), h=Math.ceil(p2.y-p1.y);
     if(w<1100){ x0-=Math.round((1100-w)/2); w=1100; } if(h<800){ y0-=Math.round((800-h)/2); h=800; }
-    const HEAD=170, FOOT=70, cv=document.createElement('canvas'); cv.width=w; cv.height=h+HEAD+FOOT;
+    // ruas executadas (bloco no topo)
+    const ex=rot.exe?await executedStreets(its):{}, exLines=[];
+    { const mg=document.createElement('canvas').getContext('2d'); mg.font='500 19px Barlow, sans-serif';
+      for(const n of Object.keys(ex)){ const e=ex[n], head=`${NET[n]} (${e.count} trecho${e.count===1?'':'s'} · ${fmM(e.m)}): `;
+        const body=e.names.length?e.names.join(', '):'logradouro não informado';
+        wrapText(mg,head+body,Math.max(w-90,500)).forEach((t,i)=>exLines.push({n,t,first:i===0})); } }
+    const EXH=exLines.length?40+exLines.length*27:0;
+    const HEAD=170+EXH, FOOT=70, cv=document.createElement('canvas'); cv.width=w; cv.height=h+HEAD+FOOT;
     const g=cv.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,cv.width,cv.height); g.fillStyle='#e9edf0'; g.fillRect(0,HEAD,w,h);
     g.save(); g.beginPath(); g.rect(0,HEAD,w,h); g.clip();
     const jobs=[], tx1=Math.floor((x0+w)/256), ty1=Math.floor((y0+h)/256);
@@ -487,7 +508,11 @@ async function printArea(share){
       const t=rot.tot?`${NET[n]}: ${ls.length} trecho${ls.length===1?'':'s'} · ${fmM(m)}${np?` · ${np} ponto${np===1?'':'s'}`:''}`:NET[n];
       g.fillStyle=COL[n]; g.fillRect(lx,ly-9,36,8); g.fillStyle='#15191d'; g.font='600 20px Barlow, sans-serif'; g.fillText(t,lx+46,ly); lx+=g.measureText(t).width+90; }
     g.font='500 16px Barlow, sans-serif'; g.fillStyle='#5b6570';
-    g.fillText('Situação: mais grossa = executada · mais clara = projetada · cinza = desativada',28,158);
+    if(exLines.length){ let y=170; g.fillStyle='#15191d'; g.font='700 20px "Barlow Condensed", Barlow, sans-serif'; g.fillText('RUAS COM REDE EXECUTADA',28,y);
+      g.font='500 19px Barlow, sans-serif';
+      for(const L2 of exLines){ y+=27; if(L2.first){ g.fillStyle=COL[L2.n]; g.fillRect(28,y-12,14,14); } g.fillStyle='#15191d'; g.fillText(L2.t,52,y); }
+      g.fillStyle='#5b6570'; g.font='500 16px Barlow, sans-serif'; }
+    g.fillText('Situação: mais grossa = executada · mais clara = projetada · cinza = desativada',28,HEAD-12);
     // rodapé: escala, norte e créditos
     const mpp=40075016.686*Math.cos(b.getCenter().lat*Math.PI/180)/Math.pow(2,z+8);
     const nice=[5,10,20,25,50,100,200,250,500,1000,2000].find(v=>v/mpp>=120)||2000, bw=nice/mpp, fy=HEAD+h+42;
