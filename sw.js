@@ -1,6 +1,6 @@
 // Service worker: app funciona sem internet e guarda os pedaços de mapa já vistos
-const APP = 'redes-app-v7';
-const TILES = 'redes-tiles-v1';
+const APP = 'redes-app-v8';
+const TILES = 'redes-tiles-v2';
 const SHELL = ['./', './index.html', './app.js', './manifest.webmanifest',
   './vendor/leaflet/leaflet.js', './vendor/leaflet/leaflet.css',
   './icons/icon-192.png', './icons/icon-512.png'];
@@ -28,12 +28,10 @@ self.addEventListener('fetch', e => {
   if (TILE_HOSTS.includes(url.hostname)) {
     e.respondWith(caches.open(TILES).then(async c => {
       const hit = await c.match(req);
-      if (hit) return hit;
-      try {
-        const res = await fetch(req);
-        if (res.ok || res.type === 'opaque') { c.put(req, res.clone()); if (++puts % 200 === 0) trimTiles(); }
-        return res;
-      } catch (err) { return hit || Response.error(); }
+      // mostra o pedaço guardado na hora e busca a versão nova por trás (nomes de rua corrigidos aparecem na próxima vez)
+      const net = fetch(req).then(res => { if (res.ok || res.type === 'opaque') { c.put(req, res.clone()); if (++puts % 200 === 0) trimTiles(); } return res; }).catch(() => null);
+      if (hit) { e.waitUntil(net); return hit; }
+      return (await net) || Response.error();
     }));
     return;
   }
