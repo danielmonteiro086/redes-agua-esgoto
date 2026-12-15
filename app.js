@@ -91,10 +91,11 @@ function addDraftPoint(p, exact){
 /* ---------- desenho ---------- */
 let curPolys=[];
 function render(){
-  gNet.clearLayers(); gEdit.clearLayers(); curPolys=[];
+  gNet.clearLayers(); gEdit.clearLayers(); curPolys=[]; lineDisp=[];
   const z=map.getZoom(), order={desativada:0,existente:1,projetada:2,executada:3};
   const list=[...items.values()].filter(i=>!(cur&&cur.id===i.id)); if(cur) list.push(cur);
   list.filter(i=>i.kind==='line'&&show[i.net]).sort((a,b)=>(a.net===b.net?0:a.net==='esgoto'?-1:1)||order[a.st]-order[b.st]).forEach(it=>drawLine(it,z));
+  drawLabels(z);
   list.filter(i=>i.kind==='point'&&show[i.net]).forEach(drawPoint);
   if(cur && mode==='sel' && cur.kind==='line') drawHandles();
 }
@@ -110,16 +111,58 @@ function sideOffset(px,net,d){
     if(ml<1e-6){ mx=b[0]; my=b[1]; } else { mx/=ml; my/=ml; } const k=off/Math.max(mx*b[0]+my*b[1],.5); return [p[0]+mx*k,p[1]+my*k]; });
   return {pts,s};
 }
-function midNorm(px){ let T=0; for(let i=1;i<px.length;i++) T+=Math.hypot(px[i][0]-px[i-1][0],px[i][1]-px[i-1][1]);
+function midNorm(px,fr){ fr=fr==null?.5:fr; let T=0; for(let i=1;i<px.length;i++) T+=Math.hypot(px[i][0]-px[i-1][0],px[i][1]-px[i-1][1]);
   let a=0; for(let i=1;i<px.length;i++){ const dx=px[i][0]-px[i-1][0], dy=px[i][1]-px[i-1][1], d=Math.hypot(dx,dy);
-    if(d>0 && a+d>=T/2){ const t=(T/2-a)/d; return [px[i-1][0]+dx*t, px[i-1][1]+dy*t, -dy/d, dx/d]; } a+=d; }
+    if(d>0 && a+d>=T*fr){ const t=(T*fr-a)/d; return [px[i-1][0]+dx*t, px[i-1][1]+dy*t, -dy/d, dx/d]; } a+=d; }
   return [px[0][0],px[0][1],0,-1]; }
 function dispLL(pts,net,d){
   const r=sideOffset(pts.map(p=>{ const q=map.latLngToLayerPoint(ll(p)); return [q.x,q.y]; }),net,d);
   return {ll:r.pts.map(p=>map.layerPointToLatLng(L.point(p[0],p[1]))), px:r.pts, s:r.s};
 }
 const fmL=m=>m.toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+' m';
-function labelOf(it){ const t=[]; if(rot.rua&&it.rua) t.push(it.rua); if(rot.dn&&it.dn) t.push('DN '+it.dn); if(rot.len) t.push(fmL(len(it.pts))); return t.join(' · '); }
+function labelOf(it){ const t=[]; if(rot.dn&&it.dn) t.push('DN '+it.dn); if(rot.len) t.push(fmL(len(it.pts))); return t.join(' · '); }
+/* nomes de rua: mesma rua escrita de jeitos diferentes conta como uma só */
+const ruaKey=r=>String(r||'').trim().replace(/\s+/g,' ').replace(/^R\.?\s+/i,'Rua ').replace(/^Av\.?\s+/i,'Avenida ').replace(/^Tv\.?\s+|^Trav\.?\s+/i,'Travessa ').replace(/^Estr\.?\s+/i,'Estrada ').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+function ruaGroups(list){ const g=new Map();
+  for(const it of list){ if(!it.rua) continue; const k=ruaKey(it.rua); if(!g.has(k)) g.set(k,new Map()); const m=g.get(k); m.set(it.rua.trim(),(m.get(it.rua.trim())||0)+1); }
+  const disp=new Map(); for(const [k,m] of g) disp.set(k,[...m.entries()].sort((a,b)=>b[1]-a[1]||b[0].length-a[0].length)[0][0]);
+  return disp; }
+/* posiciona rótulos sem sobrepor: nome da rua uma vez por rua (ou de novo só bem mais à frente), DN/metragem por trecho */
+/* junta trechos seguidos (pontas encostadas) que têm a mesma chave numa linha só */
+function chains(entries,keyFn,tol){
+  const groups=new Map(); for(const e of entries){ if(e.px.length<2) continue; const k=keyFn(e); if(k==null) continue; if(!groups.has(k)) groups.set(k,[]); groups.get(k).push(e); }
+  const out=[], near=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<=tol;
+  for(const [k,list] of groups){ const left=list.slice();
+    while(left.length){ const first=left.shift(); let px=first.px.slice(); let grew=true;
+      while(grew){ grew=false;
+        for(let i=0;i<left.length;i++){ const q=left[i].px, A=px[0], B=px[px.length-1], qa=q[0], qb=q[q.length-1];
+          if(near(B,qa)) px=px.concat(q.slice(1)); else if(near(B,qb)) px=px.concat(q.slice(0,-1).reverse());
+          else if(near(A,qb)) px=q.slice(0,-1).concat(px); else if(near(A,qa)) px=q.slice(1).reverse().concat(px); else continue;
+          left.splice(i,1); grew=true; break; } }
+      out.push({key:k,it:first.it,px,s:first.s}); } }
+  return out; }
+function layoutLabels(entries,o){
+  const placed=[], out=[], disp=ruaGroups(entries.map(e=>e.it)), seen=new Map();
+  const box=(x,y,w,h,a)=>{ const c=Math.abs(Math.cos(a)), sn=Math.abs(Math.sin(a)), W=w*c+h*sn, H=w*sn+h*c; return [x-W/2-2,y-H/2-2,x+W/2+2,y+H/2+2]; };
+  const hit=b=>placed.some(p=>!(b[2]<p[0]||b[0]>p[2]||b[3]<p[1]||b[1]>p[3]));
+  const plen=px=>{ let T=0; for(let i=1;i<px.length;i++) T+=Math.hypot(px[i][0]-px[i-1][0],px[i][1]-px[i-1][1]); return T; };
+  if(rot.rua){
+    const byLen=chains(entries.filter(e=>e.it.rua),e=>e.it.net+'|'+ruaKey(e.it.rua),o.tol).map(e=>({...e,L:plen(e.px)})).sort((a,b)=>b.L-a.L);
+    for(const e of byLen){ const k=ruaKey(e.it.rua), text=disp.get(k), w=o.measure(text,true), h=o.hs;
+      if(e.L<w*.6) continue;
+      const prev=seen.get(k)||[];
+      for(const fr of [.5,.3,.7]){ const m=midNorm(e.px,fr);
+        if(prev.some(q=>Math.hypot(q[0]-m[0],q[1]-m[1])<o.repeat)) break;
+        let a=Math.atan2(-m[2],m[3]); if(a>Math.PI/2) a-=Math.PI; if(a<=-Math.PI/2) a+=Math.PI;
+        const x=m[0]-m[2]*e.s*o.ks, y=m[1]-m[3]*e.s*o.ks, b=box(x,y,w,h,a);
+        if(hit(b)) continue;
+        placed.push(b); prev.push([x,y]); seen.set(k,prev); out.push({x,y,a,text,street:true}); break; } } }
+  const dnEntries = rot.len ? entries : chains(entries,e=>labelOf(e.it)?[e.it.net,e.it.st,labelOf(e.it),ruaKey(e.it.rua)].join('|'):null,o.tol);
+  for(const e of dnEntries){ const t=labelOf(e.it); if(!t||e.px.length<2) continue; const w=o.measure(t,false), h=o.hd;
+    for(const fr of [.5,.35,.65,.2,.8]){ const m=midNorm(e.px,fr), x=m[0]+m[2]*e.s*o.kd, y=m[1]+m[3]*e.s*o.kd, b=box(x,y,w,h,0);
+      if(hit(b)) continue; placed.push(b); out.push({x,y,a:0,text:t,street:false,color:e.it.st==='desativada'?'#5b6570':COL[e.it.net]}); break; } }
+  return out; }
+let lineDisp=[];
 function drawLine(it,z){
   const sel=cur&&cur.id===it.id, w=it.net==='esgoto'?(it.st==='executada'?6:4):(it.st==='executada'?5:3);
   const c=it.st==='desativada'?'#8a9299':COL[it.net], op=it.st==='projetada'?.5:.95, disp=dispLL(it.pts,it.net,2);
@@ -127,9 +170,13 @@ function drawLine(it,z){
   const pl=L.polyline(disp.ll,{renderer:canvas,color:c,weight:w,opacity:op,lineCap:'round',lineJoin:'round',bubblingMouseEvents:false}).addTo(gNet);
   if(sel) curPolys.push(pl);
   pl.on('click',e=>itemClick(it.id,e.latlng));
-  const lab=labelOf(it);
-  if(lab && z>=17 && disp.px.length>1){ const m=midNorm(disp.px), k=disp.s*12;
-    L.marker(map.layerPointToLatLng(L.point(m[0]+m[2]*k,m[1]+m[3]*k)),{interactive:false,keyboard:false,icon:L.divIcon({className:'dn',iconSize:[0,0],html:`<span style="color:${c}">${esc(lab)}</span>`})}).addTo(gNet); }
+  lineDisp.push({it,px:disp.px,s:disp.s});
+}
+function drawLabels(z){
+  if(z<16) return;
+  const labs=layoutLabels(lineDisp,{measure:(t,st)=>t.length*(st?7.1:6.9)+6,hs:16,hd:15,ks:13,kd:12,repeat:600,tol:6});
+  for(const l of labs) L.marker(map.layerPointToLatLng(L.point(l.x,l.y)),{interactive:false,keyboard:false,
+    icon:L.divIcon({className:'dn'+(l.street?' st':''),iconSize:[0,0],html:`<span style="${l.street?`transform:translate(-50%,-50%) rotate(${(l.a*180/Math.PI).toFixed(1)}deg)`:`color:${l.color}`}">${esc(l.text)}</span>`})}).addTo(gNet);
 }
 function drawPoint(it){
   const sel=cur&&cur.id===it.id;
@@ -476,7 +523,7 @@ async function executedStreets(its){
   for(const n of ['agua','esgoto']){ if(!show[n]) continue;
     const ls=its.filter(i=>i.kind==='line'&&i.net===n&&i.st==='executada');
     const names=await Promise.all(ls.map(it=>it.rua&&it.rua.trim()?Promise.resolve(it.rua.trim()):nearestName(midLL(it.pts))));
-    const u=[...new Set(names.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+    const tmp=names.filter(Boolean).map(r=>({rua:r})), dm=ruaGroups(tmp), u=[...dm.values()].sort((a,b)=>a.localeCompare(b,'pt-BR'));
     if(ls.length) out[n]={names:u,count:ls.length,m:ls.reduce((a,i)=>a+len(i.pts),0)}; }
   return out; }
 function wrapText(g,text,maxW){ const words=text.split(' '), lines=[]; let cur='';
@@ -520,8 +567,10 @@ async function printArea(share){
       g.strokeStyle='#fff'; g.globalAlpha=.85; g.lineWidth=LW(it)+1; g.stroke();
       g.strokeStyle=it.st==='desativada'?'#8a9299':COL[it.net]; g.globalAlpha=it.st==='projetada'?.55:1; g.lineWidth=LW(it); g.stroke(); g.globalAlpha=1; }
     g.font='700 17px Barlow, sans-serif'; g.textAlign='center'; g.textBaseline='middle';
-    for(const it of lines){ const t=labelOf(it); if(!t) continue; const o=off.get(it.id); if(o.pts.length<2) continue; const m=midNorm(o.pts), k=o.s*16, X=m[0]+m[2]*k, Y=m[1]+m[3]*k;
-      g.lineWidth=5; g.strokeStyle='#fff'; g.strokeText(t,X,Y); g.fillStyle=it.st==='desativada'?'#5b6570':COL[it.net]; g.fillText(t,X,Y); }
+    const FS='italic 600 18px Barlow, sans-serif', FD='700 16px Barlow, sans-serif';
+    const labs=layoutLabels(lines.map(it=>({it,px:off.get(it.id).pts,s:off.get(it.id).s})),{measure:(t,st)=>{ g.font=st?FS:FD; return g.measureText(t).width; },hs:20,hd:18,ks:16,kd:15,repeat:700,tol:8});
+    for(const l of labs){ g.save(); g.translate(l.x,l.y); g.rotate(l.a); g.font=l.street?FS:FD; g.lineWidth=5; g.strokeStyle='#fff'; g.strokeText(l.text,0,0);
+      g.fillStyle=l.street?'#1f2933':l.color; g.fillText(l.text,0,0); g.restore(); }
     g.font='700 13px Barlow, sans-serif';
     for(const it of its.filter(i=>i.kind==='point')){ const [x,y]=P(it.pts[0]), r=15;
       g.fillStyle=it.st==='desativada'?'#8a9299':COL[it.net]; g.strokeStyle='#fff'; g.lineWidth=3; g.globalAlpha=it.st==='projetada'?.6:1;
