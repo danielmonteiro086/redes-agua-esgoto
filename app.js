@@ -28,7 +28,7 @@ let items = new Map();
 for (const v of lsGet('items',[])) if (valid(v) && v.id) items.set(v.id, clean(v, v.id));
 let last = lsGet('last',{agua:{st:'existente',dn:'',mat:'PVC',rua:''},esgoto:{st:'existente',dn:'',mat:'PVC ocre (esgoto)',rua:''}});
 let cur=null, curNew=false, mode='sel', ptype='PV', draft=null, armDel=false;
-let rot=Object.assign({dn:true,len:false,tot:true,exe:true},lsGet('rotulos',{})), view=lsGet('view-redes','ambas'), show={agua:view!=='esgoto',esgoto:view!=='agua'}, me=null, follow=false, watchId=null, gotFix=false;
+let rot=Object.assign({rua:true,dn:true,len:false,tot:true,exe:true},lsGet('rotulos',{})), view=lsGet('view-redes','ambas'), show={agua:view!=='esgoto',esgoto:view!=='agua'}, me=null, follow=false, watchId=null, gotFix=false;
 function persist(){ if(!lsSet('items',[...items.values()])) toast('Memória do aparelho cheia — exporte um backup'); }
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch(e) {}
 
@@ -119,7 +119,7 @@ function dispLL(pts,net,d){
   return {ll:r.pts.map(p=>map.layerPointToLatLng(L.point(p[0],p[1]))), px:r.pts, s:r.s};
 }
 const fmL=m=>m.toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+' m';
-function labelOf(it){ const t=[]; if(rot.dn&&it.dn) t.push('DN '+it.dn); if(rot.len) t.push(fmL(len(it.pts))); return t.join(' · '); }
+function labelOf(it){ const t=[]; if(rot.rua&&it.rua) t.push(it.rua); if(rot.dn&&it.dn) t.push('DN '+it.dn); if(rot.len) t.push(fmL(len(it.pts))); return t.join(' · '); }
 function drawLine(it,z){
   const sel=cur&&cur.id===it.id, w=it.net==='esgoto'?(it.st==='executada'?6:4):(it.st==='executada'?5:3);
   const c=it.st==='desativada'?'#8a9299':COL[it.net], op=it.st==='projetada'?.5:.95, disp=dispLL(it.pts,it.net,2);
@@ -227,6 +227,7 @@ document.addEventListener('keydown',e=>{ if(e.target.closest('input,textarea'))r
 
 /* ---------- ficha ---------- */
 const sheetEl=$('#sheet'), panelEl=$('#panel');
+const readOnlyRua=it=>false;
 function finishDraft(){
   if(!draft||draft.pts.length<2){ toast('Marque pelo menos 2 pontos'); return; }
   const L1=last[draft.net];
@@ -267,6 +268,7 @@ function showSheet(){
   <p class="note">${line?'No mapa: arraste os círculos para corrigir o traçado, puxe o “+” para criar uma curva, toque num círculo para removê-lo.':'Arraste o ponto no mapa para corrigir a posição.'} Fechar a ficha salva.</p>
   <div class="acts"><button class="btn pri" data-a="ok">Pronto</button>${curNew?'<button class="btn" data-a="discard">Descartar</button>':'<button class="btn dan" data-a="del">Excluir</button>'}</div>`;
   sheetEl.hidden=false;
+  if(curNew && !readOnlyRua(it)){ ruaTyped=false; const id=it.id; streetAt(it).then(n=>{ if(!n||!cur||cur.id!==id||ruaTyped) return; cur.rua=n; const inp=sheetEl.querySelector('[data-k=rua]'); if(inp) inp.value=n; }); }
 }
 sheetEl.addEventListener('click',e=>{
   const b=e.target.closest('button'); if(!b||!cur) return;
@@ -277,15 +279,33 @@ sheetEl.addEventListener('click',e=>{
   else if(a==='discard') closeSheet(false);
   else if(a==='del'){ if(!armDel){ armDel=true; b.classList.add('arm'); b.textContent='Toque de novo para excluir'; return; } delItem(cur.id); }
 });
-sheetEl.addEventListener('input',e=>{ const k=e.target.dataset.k; if(k&&cur){ cur[k]=e.target.value.slice(0,400); if(k==='dn') render(); } });
+sheetEl.addEventListener('input',e=>{ const k=e.target.dataset.k; if(k==='rua') ruaTyped=true; if(k&&cur){ cur[k]=e.target.value.slice(0,400); if(k==='dn') render(); } });
 const body=it=>({kind:it.kind,net:it.net,pt:it.pt||'',pts:it.pts,st:it.st,dn:String(it.dn||'').trim(),mat:String(it.mat||'').trim(),rua:String(it.rua||'').trim(),prof:String(it.prof||'').trim(),obs:String(it.obs||'').trim()});
+/* nome da rua automático (OpenStreetMap) */
+let ruaTyped=false;
+async function streetAt(it){
+  const p = it.kind==='line' ? midLL(it.pts) : it.pts[0];
+  let n = await nearestName(p);
+  if(!n){ try{ const j=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=pt-BR&lat=${p[0]}&lon=${p[1]}`).then(r=>r.json()); n=(j.address&&(j.address.road||j.address.pedestrian||j.address.footway))||''; }catch(e){} }
+  return n ? String(n).slice(0,120) : '';
+}
+async function fillMissingRuas(list, quiet){
+  const todo=list.filter(it=>!it.rua); if(!todo.length) return 0; let n=0;
+  if(!quiet) toast('Buscando o nome das ruas…');
+  for(const it of todo){ const name=await streetAt(it); const cur2=items.get(it.id);
+    if(name && cur2 && !cur2.rua){ cur2.rua=name; n++; } }
+  if(n){ persist(); fillRuas(); render(); if(!panelEl.hidden) renderPanel(); }
+  if(!quiet) toast(n ? n+' logradouro'+(n>1?'s':'')+' preenchido'+(n>1?'s':'') : 'Sem internet ou rua não encontrada — preencha à mão');
+  return n;
+}
 function closeSheet(save){
   const it=cur, isNew=curNew; cur=null; curNew=false; sheetEl.hidden=true;
   if(it&&save){ const prev=items.get(it.id), b=body(it);
     if(isNew||!prev||JSON.stringify(body(prev))!==JSON.stringify(b)){
       items.set(it.id,{...b,id:it.id,upd:Date.now()});
       last[it.net]={st:b.st,dn:it.kind==='line'?b.dn:last[it.net].dn,mat:it.kind==='line'?b.mat:last[it.net].mat,rua:b.rua}; lsSet('last',last);
-      persist(); fillRuas(); if(isNew) toast('Salvo no aparelho'); } }
+      persist(); fillRuas(); if(isNew) toast('Salvo no aparelho');
+      if(!b.rua) fillMissingRuas([items.get(it.id)], true); } }
   updBar(); render();
 }
 function delItem(id){
@@ -358,15 +378,15 @@ function renderPanel(){
   <div class="sec">Atualizações recentes</div>
   <div class="list">${recent.map(i=>`<button data-go="${esc(i.id)}"><span class="sw" style="--c:${COL[i.net]}"></span><span>${esc(i.kind==='line'?'Rede de '+NET[i.net].toLowerCase()+(i.dn?' DN '+i.dn:''):PT[i.pt].n)} · ${esc(ST[i.st])}<small>${esc(i.rua||'sem logradouro')}${i.kind==='line'?' · '+fmM(len(i.pts)):''}${i.upd?' · '+esc(fmDate(i.upd)):''}</small></span></button>`).join('')||'<p class="note">—</p>'}</div>
   <div class="sec">Rótulos no mapa e na imagem</div>
-  <div class="wrap">${[['dn','DN'],['len','Metragem de cada trecho'],['tot','Totais no topo da imagem'],['exe','Ruas executadas no topo da imagem']].map(([k,t])=>`<button class="btn tgl" data-rot="${k}" aria-pressed="${!!rot[k]}">${rot[k]?'✓ ':''}${t}</button>`).join('')}</div>
+  <div class="wrap">${[['rua','Nome da rua'],['dn','DN'],['len','Metragem de cada trecho'],['tot','Totais no topo da imagem'],['exe','Ruas executadas no topo da imagem']].map(([k,t])=>`<button class="btn tgl" data-rot="${k}" aria-pressed="${!!rot[k]}">${rot[k]?'✓ ':''}${t}</button>`).join('')}</div>
   <p class="note">Os rótulos dos trechos aparecem no mapa a partir de um zoom de quarteirão e sempre na imagem da área.</p>
   <div class="sec">Exportar e compartilhar</div>
   <div class="ex"><span><b>Imagem da área marcada</b><small>Mapa com todas as redes visíveis, legenda, escala e data — para imprimir ou mandar</small></span><button class="btn" data-x="png">Baixar</button><button class="btn" data-x="png" data-share="1">Enviar</button></div>
   <div class="ex"><span>Planilha (CSV)<small>Abre no Excel: extensões, DN, material, coordenadas</small></span><button class="btn" data-x="csv">Baixar</button><button class="btn" data-x="csv" data-share="1">Enviar</button></div>
   <div class="ex"><span>Google Earth / My Maps (KML)<small>Redes coloridas sobre o mapa do Google</small></span><button class="btn" data-x="kml">Baixar</button><button class="btn" data-x="kml" data-share="1">Enviar</button></div>
-  <div class="ex"><span>GeoJSON (backup e SIG)<small>Também serve para passar o cadastro a outro celular</small></span><button class="btn" data-x="geojson">Baixar</button><button class="btn" data-x="geojson" data-share="1">Enviar</button></div>
-  <div class="wrap"><span class="btn file">Importar GeoJSON<input type="file" accept=".geojson,.json,application/json,application/geo+json" id="imp"></span></div>
-  <p class="note">${view==='ambas'?'':'Imagem, planilha e KML saem só com a rede de '+NET[view].toLowerCase()+' (escolhida no topo do mapa). '}O backup em GeoJSON leva sempre tudo. Os dados ficam guardados neste celular: faça um backup de vez em quando.</p>
+  <div class="ex"><span><b>Projeto completo</b><small>Guarda tudo: traçados, ruas, DN, material, situação, observações e rótulos. Para abrir depois ou em outro celular.</small></span><button class="btn" data-x="geojson">Salvar</button><button class="btn" data-x="geojson" data-share="1">Enviar</button></div>
+  <div class="wrap"><span class="btn file pri">Abrir projeto<input type="file" id="imp"></span>${its.some(i=>!i.rua)?`<button class="btn" data-a="ruas">Preencher ruas vazias (${its.filter(i=>!i.rua).length})</button>`:''}</div>
+  <p class="note">${view==='ambas'?'':'Imagem, planilha e KML saem só com a rede de '+NET[view].toLowerCase()+' (escolhida no topo do mapa). '}O projeto completo leva sempre tudo. Os dados ficam guardados neste celular: faça um backup de vez em quando.</p>
   <div class="sec">Legenda</div>
   <p class="note"><b>Linha normal</b> existente · <b>linha mais grossa</b> executada · <b>linha clara</b> projetada · <b>linha cinza</b> desativada. Quadrado azul = água (RG registro, HD hidrante, LA ligação). Círculo laranja = esgoto (PV poço de visita, CI caixa de inspeção, LE ligação).</p>
   <div class="acts"><button class="btn pri" data-a="closep">Fechar</button></div>`;
@@ -378,13 +398,14 @@ panelEl.addEventListener('click',e=>{
       openItem(it.id); } return; }
   const b=e.target.closest('button'); if(!b) return;
   if(b.dataset.a==='closep'){ panelEl.hidden=true; return; }
+  if(b.dataset.a==='ruas'){ fillMissingRuas([...items.values()].filter(i=>!i.rua)); return; }
   if(b.dataset.rot){ const k=b.dataset.rot; rot[k]=!rot[k]; lsSet('rotulos',rot); render(); renderPanel(); return; }
   const x=b.dataset.x; if(!x) return;
   const share=!!b.dataset.share, base='redes-'+stamp();
   if(x==='png'){ printArea(share); return; }
   if(x==='csv') out(base+'.csv','﻿'+csv(),'text/csv',share);
   if(x==='kml') out(base+'.kml',kml(),'application/vnd.google-earth.kml+xml',share);
-  if(x==='geojson') out(base+'.geojson',JSON.stringify(geojson()),'application/geo+json',share);
+  if(x==='geojson') out('projeto-'+base+'.geojson',JSON.stringify(geojson()),'application/geo+json',share);
 });
 panelEl.addEventListener('change',async e=>{
   if(e.target.id!=='imp') return; const f=e.target.files&&e.target.files[0]; e.target.value=''; if(!f) return;
@@ -398,13 +419,22 @@ panelEl.addEventListener('change',async e=>{
       Object.assign(v,{net:v.pt?PT[v.pt].net:net,st:pr.situacao_cod||'existente',dn:pr.dn,mat:pr.material,rua:pr.logradouro,prof:pr.profundidade_m,obs:pr.observacao,upd:typeof pr.atualizado_ms==='number'?pr.atualizado_ms:Date.now()});
       const id=typeof pr.id==='string'&&/^[\w-]{1,60}$/.test(pr.id)?pr.id:uid();
       if(valid(v)){ items.set(id,clean(v,id)); n++; } }
+    const cfg=j.redes_app;
+    if(cfg&&typeof cfg==='object'){
+      if(cfg.rotulos&&typeof cfg.rotulos==='object') for(const k of Object.keys(rot)) if(typeof cfg.rotulos[k]==='boolean') rot[k]=cfg.rotulos[k];
+      lsSet('rotulos',rot);
+      if(bases[cfg.base]&&cfg.base!==baseName){ map.removeLayer(bases[baseName]); baseName=cfg.base; bases[baseName].addTo(map); lsSet('base',baseName); updBaseBtn(); }
+      if(['ambas','agua','esgoto'].includes(cfg.visao)) setView(cfg.visao); }
     persist(); fillRuas(); updBar(); render(); renderPanel(); toast(n+' elementos importados');
-  }catch(_){ toast('Arquivo inválido — use um GeoJSON exportado pelo app'); }
+    const imported=[...items.values()];
+    if(imported.length){ map.fitBounds(L.latLngBounds(imported.flatMap(i=>i.pts.map(ll))),{padding:[40,40],maxZoom:18}); }
+    setTimeout(()=>fillMissingRuas(imported.filter(i=>!i.rua)),2700);
+  }catch(_){ toast('Arquivo inválido — abra o arquivo de projeto salvo pelo app (.geojson)'); }
 });
 function props(it){ return {id:it.id,elemento:it.kind==='line'?'Trecho de rede':PT[it.pt].n,codigo:it.pt,rede:it.net,situacao:ST[it.st],situacao_cod:it.st,
   dn:it.dn,material:it.mat,logradouro:it.rua,profundidade_m:it.prof,observacao:it.obs,extensao_m:it.kind==='line'?Math.round(len(it.pts)*10)/10:null,
   atualizado:it.upd?fmDate(it.upd):'',atualizado_ms:it.upd||0}; }
-function geojson(){ return {type:'FeatureCollection',features:[...items.values()].map(it=>({type:'Feature',
+function geojson(){ return {type:'FeatureCollection',redes_app:{versao:2,salvo:new Date().toLocaleString('pt-BR'),rotulos:rot,visao:view,base:baseName},features:[...items.values()].map(it=>({type:'Feature',
   geometry:it.kind==='line'?{type:'LineString',coordinates:it.pts.map(p=>[p[1],p[0]])}:{type:'Point',coordinates:[it.pts[0][1],it.pts[0][0]]},properties:props(it)}))}; }
 function csv(){
   const H=['elemento','codigo','rede','situacao','dn_mm','material','logradouro','extensao_m','profundidade_m','lat_inicio','lon_inicio','lat_fim','lon_fim','observacao','atualizado'];
