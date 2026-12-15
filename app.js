@@ -174,7 +174,7 @@ function drawLine(it,z){
 }
 function drawLabels(z){
   if(z<16) return;
-  const labs=layoutLabels(lineDisp,{measure:(t,st)=>t.length*(st?7.1:6.9)+6,hs:16,hd:15,ks:13,kd:12,repeat:600,tol:6});
+  const labs=layoutLabels(lineDisp,{measure:(t,st)=>t.length*(st?6.1:6.0)+5,hs:14,hd:13,ks:11,kd:10,repeat:600,tol:6});
   for(const l of labs) L.marker(map.layerPointToLatLng(L.point(l.x,l.y)),{interactive:false,keyboard:false,
     icon:L.divIcon({className:'dn'+(l.street?' st':''),iconSize:[0,0],html:`<span style="${l.street?`transform:translate(-50%,-50%) rotate(${(l.a*180/Math.PI).toFixed(1)}deg)`:`color:${l.color}`}">${esc(l.text)}</span>`})}).addTo(gNet);
 }
@@ -567,9 +567,9 @@ async function printArea(share){
       g.strokeStyle='#fff'; g.globalAlpha=.85; g.lineWidth=LW(it)+1; g.stroke();
       g.strokeStyle=it.st==='desativada'?'#8a9299':COL[it.net]; g.globalAlpha=it.st==='projetada'?.55:1; g.lineWidth=LW(it); g.stroke(); g.globalAlpha=1; }
     g.font='700 17px Barlow, sans-serif'; g.textAlign='center'; g.textBaseline='middle';
-    const FS='italic 600 18px Barlow, sans-serif', FD='700 16px Barlow, sans-serif';
-    const labs=layoutLabels(lines.map(it=>({it,px:off.get(it.id).pts,s:off.get(it.id).s})),{measure:(t,st)=>{ g.font=st?FS:FD; return g.measureText(t).width; },hs:20,hd:18,ks:16,kd:15,repeat:700,tol:8});
-    for(const l of labs){ g.save(); g.translate(l.x,l.y); g.rotate(l.a); g.font=l.street?FS:FD; g.lineWidth=5; g.strokeStyle='#fff'; g.strokeText(l.text,0,0);
+    const FS='italic 600 13px Barlow, sans-serif', FD='700 12px Barlow, sans-serif';
+    const labs=layoutLabels(lines.map(it=>({it,px:off.get(it.id).pts,s:off.get(it.id).s})),{measure:(t,st)=>{ g.font=st?FS:FD; return g.measureText(t).width; },hs:15,hd:14,ks:12,kd:11,repeat:600,tol:8});
+    for(const l of labs){ g.save(); g.translate(l.x,l.y); g.rotate(l.a); g.font=l.street?FS:FD; g.lineWidth=3.5; g.strokeStyle='#fff'; g.strokeText(l.text,0,0);
       g.fillStyle=l.street?'#1f2933':l.color; g.fillText(l.text,0,0); g.restore(); }
     g.font='700 13px Barlow, sans-serif';
     for(const it of its.filter(i=>i.kind==='point')){ const [x,y]=P(it.pts[0]), r=15;
