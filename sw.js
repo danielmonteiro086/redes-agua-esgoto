@@ -1,5 +1,5 @@
 // Service worker: app funciona sem internet e guarda os pedaços de mapa já vistos
-const APP = 'redes-app-v13';
+const APP = 'redes-app-v14';
 const TILES = 'redes-tiles-v2';
 const SHELL = ['./', './index.html', './app.js', './manifest.webmanifest',
   './vendor/leaflet/leaflet.js', './vendor/leaflet/leaflet.css',

@@ -70,7 +70,9 @@ async function toRoad(p){
 async function roadPath(a,b){
   try{ const j=await osrm(`/route/v1/foot/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`); const rt=j.routes&&j.routes[0];
     const straight=map.distance(ll(a),ll(b));
-    if(rt && rt.geometry && rt.distance <= straight*1.6+40){ const c=rt.geometry.coordinates.map(q=>[r7(q[1]),r7(q[0])]); c[c.length-1]=b; return c.slice(1); } }
+    if(rt && rt.geometry && rt.distance <= straight*1.6+40){ let c=rt.geometry.coordinates.map(q=>[r7(q[1]),r7(q[0])]); c[0]=a; c[c.length-1]=b;
+      const k=Math.cos(a[0]*Math.PI/180)*111320, m=c.map(p=>[p[1]*k,p[0]*110540]), keep=new Set(rdp(m,1.5).map(p=>m.indexOf(p)));
+      c=c.filter((_,i)=>keep.has(i)); return c.slice(1); } }
   catch(e){ roadFail(); }
   return [b]; }
 function addDraftPoint(p, exact){
@@ -94,7 +96,7 @@ function render(){
   gNet.clearLayers(); gEdit.clearLayers(); curPolys=[]; lineDisp=[];
   const z=map.getZoom(), order={desativada:0,existente:1,projetada:2,executada:3};
   const list=[...items.values()].filter(i=>!(cur&&cur.id===i.id)); if(cur) list.push(cur);
-  list.filter(i=>i.kind==='line'&&show[i.net]).sort((a,b)=>(a.net===b.net?0:a.net==='esgoto'?-1:1)||order[a.st]-order[b.st]).forEach(it=>drawLine(it,z));
+  drawLines(list.filter(i=>i.kind==='line'&&show[i.net]));
   drawLabels(z);
   list.filter(i=>i.kind==='point'&&show[i.net]).forEach(drawPoint);
   if(cur && mode==='sel' && cur.kind==='line') drawHandles();
@@ -162,13 +164,30 @@ function layoutLabels(entries,o){
     for(const fr of [.5,.35,.65,.2,.8]){ const m=midNorm(e.px,fr), x=m[0]+m[2]*e.s*o.kd, y=m[1]+m[3]*e.s*o.kd, b=box(x,y,w,h,0);
       if(hit(b)) continue; placed.push(b); out.push({x,y,a:0,text:t,street:false,color:e.it.st==='desativada'?'#5b6570':COL[e.it.net]}); break; } }
   return out; }
+/* deixa a linha reta: tira zigue-zagues menores que eps (Douglas-Peucker) */
+function rdp(px,eps){ if(px.length<3) return px;
+  const keep=new Uint8Array(px.length); keep[0]=keep[px.length-1]=1; const st=[[0,px.length-1]];
+  while(st.length){ const [a,b]=st.pop(); let md=-1, mi=-1; const ax=px[a][0], ay=px[a][1], dx=px[b][0]-ax, dy=px[b][1]-ay, L2=dx*dx+dy*dy;
+    for(let i=a+1;i<b;i++){ let t=L2?((px[i][0]-ax)*dx+(px[i][1]-ay)*dy)/L2:0; t=Math.max(0,Math.min(1,t)); const d=Math.hypot(px[i][0]-(ax+t*dx),px[i][1]-(ay+t*dy)); if(d>md){ md=d; mi=i; } }
+    if(md>eps){ keep[mi]=1; st.push([a,mi],[mi,b]); } }
+  return px.filter((_,i)=>keep[i]); }
+const LWm=it=>it.net==='esgoto'?(it.st==='executada'?6:4):(it.st==='executada'?5:3);
+/* trechos seguidos da mesma rede e situação viram uma linha contínua e reta */
+function drawLines(ls){
+  const order={desativada:0,existente:1,projetada:2,executada:3};
+  const raw=ls.map(it=>({it,px:it.pts.map(p=>{ const q=map.latLngToLayerPoint(ll(p)); return [q.x,q.y]; }),s:1}));
+  const ch=chains(raw,e=>e.it.net+'|'+e.it.st,6).sort((a,b)=>(a.it.net===b.it.net?0:a.it.net==='esgoto'?-1:1)||order[a.it.st]-order[b.it.st]);
+  for(const c of ch){ const it=c.it, r=sideOffset(rdp(c.px,2.5),it.net,2);
+    L.polyline(r.pts.map(p=>map.layerPointToLatLng(L.point(p[0],p[1]))),{renderer:canvas,color:it.st==='desativada'?'#8a9299':COL[it.net],weight:LWm(it),opacity:it.st==='projetada'?.5:.95,lineCap:'round',lineJoin:'round',interactive:false}).addTo(gNet); }
+  for(const it of ls) drawLine(it);
+}
 let lineDisp=[];
 function drawLine(it,z){
-  const sel=cur&&cur.id===it.id, w=it.net==='esgoto'?(it.st==='executada'?6:4):(it.st==='executada'?5:3);
+  const sel=cur&&cur.id===it.id, w=LWm(it);
   const c=it.st==='desativada'?'#8a9299':COL[it.net], op=it.st==='projetada'?.5:.95, disp=dispLL(it.pts,it.net,2);
   if(sel) curPolys.push(L.polyline(disp.ll,{renderer:canvas,color:'#d81b60',opacity:.3,weight:w+12,interactive:false}).addTo(gNet));
-  const pl=L.polyline(disp.ll,{renderer:canvas,color:c,weight:w,opacity:op,lineCap:'round',lineJoin:'round',bubblingMouseEvents:false}).addTo(gNet);
-  if(sel) curPolys.push(pl);
+  if(sel) curPolys.push(L.polyline(disp.ll,{renderer:canvas,color:c,weight:w,opacity:op,lineCap:'round',lineJoin:'round',interactive:false}).addTo(gNet));
+  const pl=L.polyline(disp.ll,{renderer:canvas,color:c,weight:w+10,opacity:0,bubblingMouseEvents:false}).addTo(gNet); // área de toque
   pl.on('click',e=>itemClick(it.id,e.latlng));
   lineDisp.push({it,px:disp.px,s:disp.s});
 }
@@ -562,10 +581,12 @@ async function printArea(share){
     const lines=its.filter(i=>i.kind==='line').sort((a,c)=>(a.net===c.net?0:a.net==='esgoto'?-1:1)||order[a.st]-order[c.st]);
     const LW=it=>it.net==='esgoto'?(it.st==='executada'?7.5:5):(it.st==='executada'?6:4);
     const off=new Map(lines.map(it=>[it.id,sideOffset(it.pts.map(P),it.net,4.5)]));
-    for(const it of lines){ const pts=off.get(it.id).pts;
-      g.beginPath(); pts.forEach((q,i)=>i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]));
-      g.strokeStyle='#fff'; g.globalAlpha=.85; g.lineWidth=LW(it)+1; g.stroke();
-      g.strokeStyle=it.st==='desativada'?'#8a9299':COL[it.net]; g.globalAlpha=it.st==='projetada'?.55:1; g.lineWidth=LW(it); g.stroke(); g.globalAlpha=1; }
+    const pch=chains(lines.map(it=>({it,px:it.pts.map(P),s:1})),e=>e.it.net+'|'+e.it.st,8).sort((a,c)=>(a.it.net===c.it.net?0:a.it.net==='esgoto'?-1:1)||order[a.it.st]-order[c.it.st])
+      .map(c=>({it:c.it,pts:sideOffset(rdp(c.px,3.5),c.it.net,4.5).pts}));
+    const path=pts=>{ g.beginPath(); pts.forEach((q,i)=>i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1])); };
+    for(const c of pch){ path(c.pts); g.strokeStyle='#fff'; g.globalAlpha=.85; g.lineWidth=LW(c.it)+1.5; g.stroke(); }
+    g.globalAlpha=1;
+    for(const c of pch){ path(c.pts); g.strokeStyle=c.it.st==='desativada'?'#8a9299':COL[c.it.net]; g.globalAlpha=c.it.st==='projetada'?.55:1; g.lineWidth=LW(c.it); g.stroke(); g.globalAlpha=1; }
     g.font='700 17px Barlow, sans-serif'; g.textAlign='center'; g.textBaseline='middle';
     const FS='italic 600 13px Barlow, sans-serif', FD='700 12px Barlow, sans-serif';
     const labs=layoutLabels(lines.map(it=>({it,px:off.get(it.id).pts,s:off.get(it.id).s})),{measure:(t,st)=>{ g.font=st?FS:FD; return g.measureText(t).width; },hs:15,hd:14,ks:12,kd:11,repeat:600,tol:8});
